@@ -1,0 +1,525 @@
+{
+  "usuarios": [
+    {
+      "id": "161704e0-c6f0-4ed6-a376-5321aaebe6fe",
+      "nome": "Administrador SSP21",
+      "email": "admin@ssp21.local",
+      "passwordHash": "",
+      "perfil": "ADMINISTRADOR",
+      "ativo": true,
+      "isDemo": false,
+      "criado_em": "2026-11-23T18:03:51.717Z"
+    },
+    {
+      "id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "nome": "Operador 1",
+      "email": "operador1.demo@ssp21.local",
+      "passwordHash": "",
+      "perfil": "OPERADOR",
+      "ativo": true,
+      "isDemo": true,
+      "criado_em": "2026-11-20T18:03:51.718Z"
+    },
+    {
+      "id": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "nome": "Operador 2",
+      "email": "operador2.demo@ssp21.local",
+      "passwordHash": "",
+      "perfil": "OPERADOR",
+      "ativo": true,
+      "isDemo": true,
+      "criado_em": "2026-11-20T18:03:51.718Z"
+    },
+    {
+      "id": "5e3477e9-5c04-4f74-80bd-f2df0f865d39",
+      "nome": "Supervisor Turno",
+      "email": "supervisor.demo@ssp21.local",
+      "passwordHash": "",
+      "perfil": "SUPERVISOR",
+      "ativo": true,
+      "isDemo": true,
+      "criado_em": "2026-11-20T18:03:51.718Z"
+    }
+  ],
+  "gaylords": [
+    {
+      "id": "d360c14f-f82a-4b99-b47f-8aa24d5478cf",
+      "codigo": "G0325_SSP21",
+      "status": "ABERTO",
+      "criado_por": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "criado_por_nome": "Operador 1",
+      "criado_em": "2026-11-21T18:03:51.718Z",
+      "fechado_em": null,
+      "observacao": "Gaylord principal de eletrônicos e acessórios (Demonstração)",
+      "isDemo": true
+    },
+    {
+      "id": "d005da32-e43f-4eab-a4c5-e2248109f1a2",
+      "codigo": "G0326_SSP21",
+      "status": "ABERTO",
+      "criado_por": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "criado_por_nome": "Operador 2",
+      "criado_em": "2026-11-22T16:03:51.718Z",
+      "fechado_em": null,
+      "observacao": "Volumes diversos corredor B (Demonstração)",
+      "isDemo": true
+    },
+    {
+      "id": "5a0840ec-711c-47e6-b5ca-626697bdbc3f",
+      "codigo": "G0327_SSP21",
+      "status": "FECHADO",
+      "criado_por": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "criado_por_nome": "Operador 1",
+      "criado_em": "2026-11-21T01:03:51.718Z",
+      "fechado_em": "2026-11-23T00:03:51.718Z",
+      "observacao": "Lote consolidado turno noturno (Demonstração)",
+      "isDemo": true
+    }
+  ],
+  "pacotes": [
+    {
+      "id": "fc47c519-e9e8-4009-a3c9-0bdb134f4015",
+      "semid": "SEMID_SSP21_5143",
+      "descricao": "Conjunto 4 potes herméticos vidro",
+      "categoria": "Casa e Cozinha",
+      "quantidade": 4,
+      "observacao": "Sem avarias aparentes",
+      "foto_url": null,
+      "gaylord_id": null,
+      "gaylord_codigo": null,
+      "status": "AGUARDANDO",
+      "criado_por": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "criado_por_nome": "Operador 2",
+      "criado_em": "2026-11-23T17:33:51.718Z",
+      "atualizado_em": "2026-11-23T17:33:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "b4aebb66-5750-436a-8c0c-c3a612b5dcbf",
+      "semid": "SEMID_SSP21_5142",
+      "descricao": "Fone de ouvido Bluetooth over-ear",
+      "categoria": "Eletrônicos",
+      "quantidade": 1,
+      "observacao": "Recolhido na triagem manual hoje",
+      "foto_url": null,
+      "gaylord_id": "d360c14f-f82a-4b99-b47f-8aa24d5478cf",
+      "gaylord_codigo": "G0325_SSP21",
+      "status": "ARMAZENADO",
+      "criado_por": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "criado_por_nome": "Operador 1",
+      "criado_em": "2026-11-23T17:03:51.718Z",
+      "atualizado_em": "2026-11-23T17:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "1c58ca3a-0eb7-48ef-a74c-b5e76659dd2b",
+      "semid": "SEMID_SSP21_5141",
+      "descricao": "Cafeteira elétrica inox 110V",
+      "categoria": "Casa e Cozinha",
+      "quantidade": 1,
+      "observacao": "Aguardando conferência e alocação em Gaylord",
+      "foto_url": null,
+      "gaylord_id": null,
+      "gaylord_codigo": null,
+      "status": "AGUARDANDO",
+      "criado_por": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "criado_por_nome": "Operador 2",
+      "criado_em": "2026-11-23T15:03:51.718Z",
+      "atualizado_em": "2026-11-23T15:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "0c212a5d-42b9-4410-981e-822ed6899800",
+      "semid": "SEMID_SSP21_5139",
+      "descricao": "Tênis esportivo preto tamanho 41",
+      "categoria": "Vestuário e Calçados",
+      "quantidade": 1,
+      "observacao": "Caixa avariada, par completo",
+      "foto_url": null,
+      "gaylord_id": "d005da32-e43f-4eab-a4c5-e2248109f1a2",
+      "gaylord_codigo": "G0326_SSP21",
+      "status": "ARMAZENADO",
+      "criado_por": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "criado_por_nome": "Operador 2",
+      "criado_em": "2026-11-22T22:03:51.718Z",
+      "atualizado_em": "2026-11-22T22:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "0c5e4b9d-62f3-44ad-9aec-7b2667e8c4e8",
+      "semid": "SEMID_SSP21_5138",
+      "descricao": "Kit ferramentas chave catraca 24 peças",
+      "categoria": "Ferramentas",
+      "quantidade": 1,
+      "observacao": "Etiqueta rasgada na descarga da doca 07",
+      "foto_url": null,
+      "gaylord_id": "d005da32-e43f-4eab-a4c5-e2248109f1a2",
+      "gaylord_codigo": "G0326_SSP21",
+      "status": "ARMAZENADO",
+      "criado_por": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "criado_por_nome": "Operador 1",
+      "criado_em": "2026-11-22T18:03:51.718Z",
+      "atualizado_em": "2026-11-22T18:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "b5fba3d4-c059-4a6a-8beb-23535a7ebc8a",
+      "semid": "SEMID_SSP21_5137",
+      "descricao": "11 latas de água mineral com gás",
+      "categoria": "Alimentos e Bebidas",
+      "quantidade": 11,
+      "observacao": "Embalagem plástica violada, itens íntegros",
+      "foto_url": null,
+      "gaylord_id": "d360c14f-f82a-4b99-b47f-8aa24d5478cf",
+      "gaylord_codigo": "G0325_SSP21",
+      "status": "ARMAZENADO",
+      "criado_por": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "criado_por_nome": "Operador 2",
+      "criado_em": "2026-11-22T00:03:51.718Z",
+      "atualizado_em": "2026-11-22T00:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "06b9ab27-04aa-4b3b-9885-f79756d80a2d",
+      "semid": "SEMID_SSP21_5136",
+      "descricao": "Celular Samsung Galaxy A54 sem caixa",
+      "categoria": "Eletrônicos",
+      "quantidade": 1,
+      "observacao": "Encontrado na esteira 03 sem etiqueta de roteamento",
+      "foto_url": null,
+      "gaylord_id": "d360c14f-f82a-4b99-b47f-8aa24d5478cf",
+      "gaylord_codigo": "G0325_SSP21",
+      "status": "ARMAZENADO",
+      "criado_por": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "criado_por_nome": "Operador 1",
+      "criado_em": "2026-11-21T20:03:51.718Z",
+      "atualizado_em": "2026-11-21T20:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "4dfc3d66-f9bf-4d49-86b0-942b34077e65",
+      "semid": "SEMID_SSP21_5140",
+      "descricao": "Carregador portátil 20000mAh USB-C",
+      "categoria": "Eletrônicos",
+      "quantidade": 2,
+      "observacao": "Lacrado sem nota fiscal externa",
+      "foto_url": null,
+      "gaylord_id": "5a0840ec-711c-47e6-b5ca-626697bdbc3f",
+      "gaylord_codigo": "G0327_SSP21",
+      "status": "ARMAZENADO",
+      "criado_por": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "criado_por_nome": "Operador 1",
+      "criado_em": "2026-11-21T06:03:51.718Z",
+      "atualizado_em": "2026-11-21T06:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "53dce14f-daec-46bc-ad10-8e9c53229bbe",
+      "semid": "SEMID_SSP21_5144",
+      "descricao": "qss",
+      "categoria": "Casa e Cozinha",
+      "quantidade": 1,
+      "observacao": "",
+      "foto_url": "/api/uploads/4b8cca66-aad7-43ff-96b1-a0512f95b3cc.jpg",
+      "gaylord_id": null,
+      "gaylord_codigo": null,
+      "status": "CANCELADO",
+      "criado_por": "161704e0-c6f0-4ed6-a376-5321aaebe6fe",
+      "criado_por_nome": "Administrador SSP21",
+      "criado_em": "2026-11-23T18:05:27.646Z",
+      "atualizado_em": "2026-11-23T18:06:06.355Z",
+      "isDemo": false
+    },
+    {
+      "id": "9ecb113d-e39f-4af4-b35c-024ed84521f7",
+      "semid": "SEMID_SSP21_5145",
+      "descricao": "Pacote sem identificação",
+      "categoria": "",
+      "quantidade": 1,
+      "observacao": "",
+      "foto_url": null,
+      "gaylord_id": null,
+      "gaylord_codigo": null,
+      "status": "AGUARDANDO",
+      "criado_por": "161704e0-c6f0-4ed6-a376-5321aaebe6fe",
+      "criado_por_nome": "Administrador SSP21",
+      "criado_em": "2026-11-23T18:06:50.516Z",
+      "atualizado_em": "2026-11-23T18:06:50.516Z",
+      "isDemo": false
+    }
+  ],
+  "historico": [
+    {
+      "id": "22ce5015-948b-422b-bad6-1f2533fa4cfb",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5145",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Pacote sem identificação",
+        "categoria": "",
+        "quantidade": 1,
+        "status": "AGUARDANDO",
+        "gaylord_codigo": null
+      },
+      "operador_id": "161704e0-c6f0-4ed6-a376-5321aaebe6fe",
+      "operador_nome": "Administrador SSP21",
+      "criado_em": "2026-11-23T18:06:50.516Z",
+      "isDemo": false
+    },
+    {
+      "id": "a5e3c044-99e9-4445-ba09-5b1b2e859e0c",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5144",
+      "acao": "CANCELAMENTO_PACOTE",
+      "dados_anteriores": {
+        "descricao": "qss",
+        "categoria": "Casa e Cozinha",
+        "quantidade": 1,
+        "observacao": "",
+        "gaylord_codigo": null,
+        "status": "AGUARDANDO"
+      },
+      "dados_novos": {
+        "descricao": "qss",
+        "categoria": "Casa e Cozinha",
+        "quantidade": 1,
+        "observacao": "",
+        "gaylord_codigo": null,
+        "status": "CANCELADO"
+      },
+      "operador_id": "161704e0-c6f0-4ed6-a376-5321aaebe6fe",
+      "operador_nome": "Administrador SSP21",
+      "criado_em": "2026-11-23T18:06:06.355Z",
+      "isDemo": false
+    },
+    {
+      "id": "bc594b71-8d07-40c9-a4b1-0ed4eff60440",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5144",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "qss",
+        "categoria": "Casa e Cozinha",
+        "quantidade": 1,
+        "status": "AGUARDANDO",
+        "gaylord_codigo": null
+      },
+      "operador_id": "161704e0-c6f0-4ed6-a376-5321aaebe6fe",
+      "operador_nome": "Administrador SSP21",
+      "criado_em": "2026-11-23T18:05:27.646Z",
+      "isDemo": false
+    },
+    {
+      "id": "ceff6af7-da17-4e3f-a88c-07b7b58f4b5e",
+      "entidade": "GAYLORD",
+      "identificador": "G0327_SSP21",
+      "acao": "FECHAMENTO_GAYLORD",
+      "dados_anteriores": {
+        "status": "ABERTO"
+      },
+      "dados_novos": {
+        "status": "FECHADO"
+      },
+      "operador_id": "5e3477e9-5c04-4f74-80bd-f2df0f865d39",
+      "operador_nome": "Supervisor Turno",
+      "criado_em": "2026-11-23T00:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "c8a41716-d591-4a9c-a9c2-3853ac7c1946",
+      "entidade": "GAYLORD",
+      "identificador": "G0327_SSP21",
+      "acao": "CRIACAO_GAYLORD",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "status": "ABERTO",
+        "observacao": "Lote consolidado turno noturno (Demonstração)"
+      },
+      "operador_id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "operador_nome": "Operador 1",
+      "criado_em": "2026-11-21T01:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "bed731de-ab37-4a08-b001-9f156e55c176",
+      "entidade": "GAYLORD",
+      "identificador": "G0326_SSP21",
+      "acao": "CRIACAO_GAYLORD",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "status": "ABERTO",
+        "observacao": "Volumes diversos corredor B (Demonstração)"
+      },
+      "operador_id": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "operador_nome": "Operador 2",
+      "criado_em": "2026-11-22T16:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "d42404a6-2f4d-4c96-bf4a-c00502f5180c",
+      "entidade": "GAYLORD",
+      "identificador": "G0325_SSP21",
+      "acao": "CRIACAO_GAYLORD",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "status": "ABERTO",
+        "observacao": "Gaylord principal de eletrônicos e acessórios (Demonstração)"
+      },
+      "operador_id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "operador_nome": "Operador 1",
+      "criado_em": "2026-11-21T18:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "5d0a5951-91a9-4867-b952-a4f713a8c335",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5143",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Conjunto 4 potes herméticos vidro",
+        "status": "AGUARDANDO",
+        "gaylord_codigo": null
+      },
+      "operador_id": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "operador_nome": "Operador 2",
+      "criado_em": "2026-11-23T17:33:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "655df913-e522-4fe9-b893-c47c5345b792",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5142",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Fone de ouvido Bluetooth over-ear",
+        "status": "ARMAZENADO",
+        "gaylord_codigo": "G0325_SSP21"
+      },
+      "operador_id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "operador_nome": "Operador 1",
+      "criado_em": "2026-11-23T17:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "82cc3742-92b8-498d-ae2f-88daa0667b61",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5141",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Cafeteira elétrica inox 110V",
+        "status": "AGUARDANDO",
+        "gaylord_codigo": null
+      },
+      "operador_id": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "operador_nome": "Operador 2",
+      "criado_em": "2026-11-23T15:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "4e229914-5b51-4f8b-9f31-e2e0d184b4bc",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5140",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Carregador portátil 20000mAh USB-C",
+        "status": "ARMAZENADO",
+        "gaylord_codigo": "G0327_SSP21"
+      },
+      "operador_id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "operador_nome": "Operador 1",
+      "criado_em": "2026-11-21T06:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "999d364e-23e4-454e-906e-f61dd5879906",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5139",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Tênis esportivo preto tamanho 41",
+        "status": "ARMAZENADO",
+        "gaylord_codigo": "G0326_SSP21"
+      },
+      "operador_id": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "operador_nome": "Operador 2",
+      "criado_em": "2026-11-22T22:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "1e2a1c35-405a-4cdf-b512-933bf6e9f0d4",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5138",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Kit ferramentas chave catraca 24 peças",
+        "status": "ARMAZENADO",
+        "gaylord_codigo": "G0326_SSP21"
+      },
+      "operador_id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "operador_nome": "Operador 1",
+      "criado_em": "2026-11-22T18:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "b4afbcf9-5b72-4efb-8708-84b8433beebe",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5137",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "11 latas de água mineral com gás",
+        "status": "ARMAZENADO",
+        "gaylord_codigo": "G0325_SSP21"
+      },
+      "operador_id": "162be6d8-ae42-49bd-8335-b556c260b91b",
+      "operador_nome": "Operador 2",
+      "criado_em": "2026-11-22T00:03:51.718Z",
+      "isDemo": true
+    },
+    {
+      "id": "f8a0a6cb-2949-4fb7-87ad-c30535da5ad7",
+      "entidade": "PACOTE",
+      "identificador": "SEMID_SSP21_5136",
+      "acao": "CRIACAO_PACOTE",
+      "dados_anteriores": null,
+      "dados_novos": {
+        "descricao": "Celular Samsung Galaxy A54 sem caixa",
+        "status": "ARMAZENADO",
+        "gaylord_codigo": "G0325_SSP21"
+      },
+      "operador_id": "4afc6af8-b3d8-4b6b-bffa-8949ec84e9d2",
+      "operador_nome": "Operador 1",
+      "criado_em": "2026-11-21T20:03:51.718Z",
+      "isDemo": true
+    }
+  ],
+  "sequencias": {
+    "semid_atual": 5145,
+    "gaylord_atual": 327,
+    "prefixo_unidade": "SSP21"
+  },
+  "configuracao": {
+    "unidade": "SSP21",
+    "etiqueta_padrao": {
+      "largura_mm": 100,
+      "altura_mm": 100,
+      "modo_impressao": "termica"
+    },
+    "sheets_webhook_url": "",
+    "ultima_sincronizacao_sheets": null
+  },
+  "idempotency": {
+    "96f67b15-268d-48b4-a47e-fcaa29e7e5a6": {
+      "pacoteId": "53dce14f-daec-46bc-ad10-8e9c53229bbe",
+      "criado_em": "2026-11-23T18:05:27.646Z"
+    }
+  }
+}

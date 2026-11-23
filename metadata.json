@@ -1,0 +1,6 @@
+{
+  "name": "SALVADOS SSP21 — Controle de Pacotes Sem Etiqueta",
+  "description": "Sistema logístico centralizado para registro de pacotes sem etiqueta (SEMID), gestão de Gaylords, geração de QR Codes, etiquetas para impressão, leitor integrado e auditoria operacional.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}

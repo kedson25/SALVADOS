@@ -1,0 +1,351 @@
+import {
+  collection,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { GaylordComContagem, PacoteSemid } from '../types/ssp21.ts';
+import { db, handleFirestoreError, OperationType } from './firebase.ts';
+
+const DEFAULT_OPERATOR_ID = 'operador-ssp21';
+const DEFAULT_OPERATOR_NAME = 'Operador SSP21';
+
+const SEQUENCE_DOC_PATH = 'sequences/control';
+const DEFAULT_SEMID_BASE = 5135;
+const DEFAULT_GAYLORD_BASE = 324;
+
+function formatSemid(num: number): string {
+  return `SEMID_SSP21_${num}`;
+}
+
+function formatGaylordCode(num: number): string {
+  return `G${String(num).padStart(4, '0')}_SSP21`;
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function subscribeGaylords(
+  onData: (items: GaylordComContagem[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'gaylords';
+  const q = query(collection(db, path), orderBy('criado_em', 'desc'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: GaylordComContagem[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id ?? docSnap.id),
+          codigo: String(d.codigo ?? docSnap.id),
+          status:
+            d.status === 'FECHADO' || d.status === 'ARQUIVADO' ? d.status : 'ABERTO',
+          criado_por: String(d.criado_por ?? DEFAULT_OPERATOR_ID),
+          criado_por_nome: String(d.criado_por_nome ?? DEFAULT_OPERATOR_NAME),
+          criado_em: String(d.criado_em ?? new Date().toISOString()),
+          fechado_em: d.fechado_em ? String(d.fechado_em) : null,
+          observacao: String(d.observacao ?? ''),
+          isDemo: Boolean(d.isDemo),
+          total_pacotes: Number(d.total_pacotes ?? 0),
+          total_itens: Number(d.total_itens ?? 0),
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
+}
+
+export function subscribePacotes(
+  onData: (items: PacoteSemid[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'pacotes';
+  const q = query(collection(db, path), orderBy('criado_em', 'desc'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PacoteSemid[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id ?? docSnap.id),
+          semid: String(d.semid ?? docSnap.id),
+          descricao: String(d.descricao ?? ''),
+          categoria: String(d.categoria ?? ''),
+          quantidade: Number(d.quantidade ?? 1),
+          observacao: String(d.observacao ?? ''),
+          foto_url: d.foto_url ? String(d.foto_url) : null,
+          gaylord_id: d.gaylord_id ? String(d.gaylord_id) : null,
+          gaylord_codigo: d.gaylord_codigo ? String(d.gaylord_codigo) : null,
+          status: d.status === 'ARMAZENADO' ? 'ARMAZENADO' : 'AGUARDANDO',
+          criado_por: String(d.criado_por ?? DEFAULT_OPERATOR_ID),
+          criado_por_nome: String(d.criado_por_nome ?? DEFAULT_OPERATOR_NAME),
+          criado_em: String(d.criado_em ?? new Date().toISOString()),
+          atualizado_em: String(d.atualizado_em ?? new Date().toISOString()),
+          isDemo: Boolean(d.isDemo),
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
+}
+
+export async function createPacoteFirestore(input: {
+  descricao: string;
+  categoria?: string;
+  quantidade: number;
+  observacao?: string;
+  foto_url?: string | null;
+  gaylord_id?: string | null;
+}): Promise<PacoteSemid> {
+  const cleanDescricao = input.descricao.trim().slice(0, 300);
+  if (!cleanDescricao) {
+    throw new Error('Informe o nome ou descrição do produto.');
+  }
+
+  const cleanCategoria = (input.categoria ?? '').trim().slice(0, 120);
+  const cleanObs = (input.observacao ?? '').trim().slice(0, 500);
+  const cleanQtd = Math.max(1, Math.floor(Number(input.quantidade) || 1));
+  const cleanFoto =
+    input.foto_url && input.foto_url.length <= 300000 ? input.foto_url : null;
+  const targetGaylordId = input.gaylord_id?.trim() || null;
+
+  try {
+    const createdPacote = await runTransaction(db, async (tx) => {
+      const seqRef = doc(db, 'sequences', 'control');
+      const seqSnap = await tx.get(seqRef);
+
+      let semidAtual = DEFAULT_SEMID_BASE;
+      let gaylordAtual = DEFAULT_GAYLORD_BASE;
+      if (seqSnap.exists()) {
+        const sData = seqSnap.data();
+        semidAtual = Number(sData.semid_atual ?? DEFAULT_SEMID_BASE);
+        gaylordAtual = Number(sData.gaylord_atual ?? DEFAULT_GAYLORD_BASE);
+      }
+
+      let linkedGaylordCode: string | null = null;
+      let gaylordRef: ReturnType<typeof doc> | null = null;
+      let nextTotalPacotes = 0;
+      let nextTotalItens = 0;
+
+      if (targetGaylordId) {
+        gaylordRef = doc(db, 'gaylords', targetGaylordId);
+        const gSnap = await tx.get(gaylordRef);
+        if (!gSnap.exists()) {
+          throw new Error('GAYLORD_NOT_FOUND');
+        }
+        const gData = gSnap.data() as Record<string, unknown>;
+        if (gData.status !== 'ABERTO') {
+          throw new Error('GAYLORD_NOT_OPEN');
+        }
+        linkedGaylordCode = String(gData.codigo ?? targetGaylordId);
+        nextTotalPacotes = Number(gData.total_pacotes ?? 0) + 1;
+        nextTotalItens = Number(gData.total_itens ?? 0) + cleanQtd;
+      }
+
+      const nextSemidNum = semidAtual + 1;
+      const semid = formatSemid(nextSemidNum);
+      const now = new Date().toISOString();
+
+      const pacoteDoc: PacoteSemid = {
+        id: semid,
+        semid,
+        descricao: cleanDescricao,
+        categoria: cleanCategoria,
+        quantidade: cleanQtd,
+        observacao: cleanObs,
+        foto_url: cleanFoto,
+        gaylord_id: targetGaylordId,
+        gaylord_codigo: linkedGaylordCode,
+        status: targetGaylordId ? 'ARMAZENADO' : 'AGUARDANDO',
+        criado_por: DEFAULT_OPERATOR_ID,
+        criado_por_nome: DEFAULT_OPERATOR_NAME,
+        criado_em: now,
+        atualizado_em: now,
+        isDemo: false,
+      };
+
+      tx.set(seqRef, {
+        semid_atual: nextSemidNum,
+        gaylord_atual: gaylordAtual,
+        atualizado_em: now,
+      });
+
+      const pacoteRef = doc(db, 'pacotes', semid);
+      tx.set(pacoteRef, {
+        id: pacoteDoc.id,
+        semid: pacoteDoc.semid,
+        descricao: pacoteDoc.descricao,
+        categoria: pacoteDoc.categoria,
+        quantidade: pacoteDoc.quantidade,
+        observacao: pacoteDoc.observacao,
+        ...(pacoteDoc.foto_url ? { foto_url: pacoteDoc.foto_url } : {}),
+        ...(pacoteDoc.gaylord_id ? { gaylord_id: pacoteDoc.gaylord_id } : {}),
+        ...(pacoteDoc.gaylord_codigo ? { gaylord_codigo: pacoteDoc.gaylord_codigo } : {}),
+        status: pacoteDoc.status,
+        criado_por: pacoteDoc.criado_por,
+        criado_por_nome: pacoteDoc.criado_por_nome,
+        criado_em: pacoteDoc.criado_em,
+        atualizado_em: pacoteDoc.atualizado_em,
+        isDemo: false,
+      });
+
+      if (gaylordRef && linkedGaylordCode) {
+        tx.update(gaylordRef, {
+          total_pacotes: nextTotalPacotes,
+          total_itens: nextTotalItens,
+        });
+      }
+
+      const histId = makeUuid();
+      tx.set(doc(db, 'historico', histId), {
+        id: histId,
+        entidade: 'PACOTE',
+        identificador: semid,
+        acao: 'CRIACAO_PACOTE',
+        operador_id: DEFAULT_OPERATOR_ID,
+        operador_nome: DEFAULT_OPERATOR_NAME,
+        criado_em: now,
+      });
+
+      return pacoteDoc;
+    });
+
+    return createdPacote;
+  } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === 'GAYLORD_NOT_FOUND') {
+        throw new Error('Gaylord selecionado não foi encontrado.');
+      }
+      if (error.message === 'GAYLORD_NOT_OPEN') {
+        throw new Error('O Gaylord selecionado está fechado ou arquivado.');
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, SEQUENCE_DOC_PATH);
+  }
+}
+
+export async function createGaylordsFirestore(
+  countInput: number,
+  observacaoInput?: string
+): Promise<GaylordComContagem[]> {
+  const count = Math.min(50, Math.max(1, Math.floor(Number(countInput) || 1)));
+  const cleanObs = (observacaoInput ?? '').trim().slice(0, 300);
+
+  try {
+    const created = await runTransaction(db, async (tx) => {
+      const seqRef = doc(db, 'sequences', 'control');
+      const seqSnap = await tx.get(seqRef);
+
+      let semidAtual = DEFAULT_SEMID_BASE;
+      let gaylordAtual = DEFAULT_GAYLORD_BASE;
+      if (seqSnap.exists()) {
+        const sData = seqSnap.data();
+        semidAtual = Number(sData.semid_atual ?? DEFAULT_SEMID_BASE);
+        gaylordAtual = Number(sData.gaylord_atual ?? DEFAULT_GAYLORD_BASE);
+      }
+
+      const now = new Date().toISOString();
+      const items: GaylordComContagem[] = [];
+
+      let currentG = gaylordAtual;
+      for (let i = 0; i < count; i++) {
+        currentG += 1;
+        const codigo = formatGaylordCode(currentG);
+        const gaylordDoc: GaylordComContagem = {
+          id: codigo,
+          codigo,
+          status: 'ABERTO',
+          criado_por: DEFAULT_OPERATOR_ID,
+          criado_por_nome: DEFAULT_OPERATOR_NAME,
+          criado_em: now,
+          fechado_em: null,
+          observacao: cleanObs,
+          isDemo: false,
+          total_pacotes: 0,
+          total_itens: 0,
+        };
+
+        tx.set(doc(db, 'gaylords', codigo), {
+          id: gaylordDoc.id,
+          codigo: gaylordDoc.codigo,
+          status: gaylordDoc.status,
+          criado_por: gaylordDoc.criado_por,
+          criado_por_nome: gaylordDoc.criado_por_nome,
+          criado_em: gaylordDoc.criado_em,
+          observacao: gaylordDoc.observacao,
+          total_pacotes: 0,
+          total_itens: 0,
+          isDemo: false,
+        });
+
+        const histId = makeUuid();
+        tx.set(doc(db, 'historico', histId), {
+          id: histId,
+          entidade: 'GAYLORD',
+          identificador: codigo,
+          acao: 'CRIACAO_GAYLORD',
+          operador_id: DEFAULT_OPERATOR_ID,
+          operador_nome: DEFAULT_OPERATOR_NAME,
+          criado_em: now,
+        });
+
+        items.push(gaylordDoc);
+      }
+
+      tx.set(seqRef, {
+        semid_atual: semidAtual,
+        gaylord_atual: currentG,
+        atualizado_em: now,
+      });
+
+      return items;
+    });
+
+    return created;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'gaylords');
+  }
+}
+
+export function formatFirestoreUiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
+    return 'Permissão negada no Firestore do projeto "destinacao". Verifique as regras de segurança do Firestore no Console do Firebase.';
+  }
+  if (raw.includes('the client is offline') || raw.includes('unavailable')) {
+    return 'Sem conexão com o Firestore. Verifique sua internet ou se o banco Firestore foi criado no projeto "destinacao".';
+  }
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed?.error) return parsed.error;
+  } catch {
+    // plain message
+  }
+  return raw || 'Erro ao salvar no Firebase.';
+}

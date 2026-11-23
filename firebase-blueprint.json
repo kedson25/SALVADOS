@@ -1,0 +1,222 @@
+{
+  "entities": {
+    "SequenceControl": {
+      "title": "SequenceControl",
+      "description": "Atomic sequential counters for SEMID package IDs and Gaylord IDs.",
+      "type": "object",
+      "properties": {
+        "semid_atual": {
+          "type": "number",
+          "description": "Last generated sequential SEMID number."
+        },
+        "gaylord_atual": {
+          "type": "number",
+          "description": "Last generated sequential Gaylord number."
+        },
+        "atualizado_em": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp of last counter update."
+        }
+      },
+      "required": ["semid_atual", "gaylord_atual", "atualizado_em"]
+    },
+    "PacoteSemid": {
+      "title": "PacoteSemid",
+      "description": "Salvage package registered without original shipping label.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "semid": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^SEMID_SSP21_[0-9]+$"
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "categoria": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "quantidade": {
+          "type": "number"
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "foto_url": {
+          "type": "string",
+          "maxLength": 300000
+        },
+        "gaylord_id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "gaylord_codigo": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AGUARDANDO", "ARMAZENADO", "CANCELADO"]
+        },
+        "criado_por": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "criado_por_nome": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "criado_em": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "atualizado_em": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "isDemo": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "semid",
+        "descricao",
+        "quantidade",
+        "status",
+        "criado_por",
+        "criado_por_nome",
+        "criado_em",
+        "atualizado_em"
+      ]
+    },
+    "Gaylord": {
+      "title": "Gaylord",
+      "description": "Logistics Gaylord container storing SEMID packages.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "codigo": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^G[0-9]{4}_SSP21$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ABERTO", "FECHADO", "ARQUIVADO"]
+        },
+        "criado_por": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "criado_por_nome": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "criado_em": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fechado_em": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "total_pacotes": {
+          "type": "number"
+        },
+        "isDemo": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "codigo",
+        "status",
+        "criado_por",
+        "criado_por_nome",
+        "criado_em",
+        "total_pacotes"
+      ]
+    },
+    "HistoricoMovimentacao": {
+      "title": "HistoricoMovimentacao",
+      "description": "Audit log entry for package and Gaylord events.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "entidade": {
+          "type": "string",
+          "enum": ["PACOTE", "GAYLORD", "SISTEMA"]
+        },
+        "identificador": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "acao": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "operador_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "operador_nome": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "criado_em": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "entidade",
+        "identificador",
+        "acao",
+        "operador_id",
+        "operador_nome",
+        "criado_em"
+      ]
+    }
+  },
+  "firestore": {
+    "/sequences/{docId}": {
+      "schema": { "$ref": "#/entities/SequenceControl" },
+      "description": "Atomic sequence counter documents."
+    },
+    "/pacotes/{pacoteId}": {
+      "schema": { "$ref": "#/entities/PacoteSemid" },
+      "description": "Registered SEMID packages."
+    },
+    "/gaylords/{gaylordId}": {
+      "schema": { "$ref": "#/entities/Gaylord" },
+      "description": "Registered Gaylords and their package counts."
+    },
+    "/historico/{historicoId}": {
+      "schema": { "$ref": "#/entities/HistoricoMovimentacao" },
+      "description": "Operational audit logs."
+    }
+  }
+}
