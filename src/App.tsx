@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  Check,
   CheckCircle2,
   Copy,
   Download,
@@ -115,6 +116,7 @@ export default function App() {
   const [erroForm, setErroForm] = useState<string | null>(null);
   const [avisoEtiqueta, setAvisoEtiqueta] = useState<string | null>(null);
   const [rulesCopied, setRulesCopied] = useState(false);
+  const [pacotesCopied, setPacotesCopied] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
   // Configuração de sequência (último SEMID e último Gaylord)
@@ -206,7 +208,7 @@ export default function App() {
     Promise.all(
       allGaylords.map(async (g) => ({
         codigo: g.codigo,
-        url: await generateQrDataUrl(g.codigo, 180),
+        url: await generateQrDataUrl(g.codigo, 180, { withLogo: true }),
       }))
     ).then((entries) => {
       if (!active) return;
@@ -396,6 +398,51 @@ export default function App() {
     setTimeout(() => {
       window.print();
     }, 180);
+  };
+
+  const handleCopyPacotesSpreadsheet = async () => {
+    if (allPacotes.length === 0) return;
+    const sanitizeCell = (val: string) => val.replace(/[\t\r\n]+/g, ' ').trim();
+    const tsv = [
+      'SEMID\tDESCRICAO',
+      ...allPacotes.map((p) => `${sanitizeCell(p.semid)}\t${sanitizeCell(p.descricao)}`),
+    ].join('\n');
+
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(tsv);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = tsv;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setPacotesCopied(true);
+      setAvisoEtiqueta(
+        `${allPacotes.length} produto(s) copiado(s) para planilha (SEMID e DESCRICAO).`
+      );
+      setTimeout(() => setPacotesCopied(false), 2500);
+    } else {
+      setErroForm('Não foi possível copiar para a área de transferência.');
+    }
   };
 
   return (
@@ -773,6 +820,19 @@ export default function App() {
                   <h3 className="text-sm font-bold text-slate-900">
                     Lista de Produtos SEMID ({allPacotes.length})
                   </h3>
+                  <button
+                    type="button"
+                    disabled={loadingPacotes || allPacotes.length === 0}
+                    onClick={handleCopyPacotesSpreadsheet}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                  >
+                    {pacotesCopied ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{pacotesCopied ? 'Copiado!' : 'Copiar planilha'}</span>
+                  </button>
                 </div>
 
                 <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">

@@ -28,13 +28,16 @@ export function LabelCard({
 
   useEffect(() => {
     let active = true;
-    generateQrDataUrl(label.codigo, 460).then((url) => {
+    generateQrDataUrl(label.codigo, 460, {
+      withLogo: label.tipo === 'GAYLORD',
+      customLogoUrl,
+    }).then((url) => {
       if (active) setQrUrl(url);
     });
     return () => {
       active = false;
     };
-  }, [label.codigo]);
+  }, [label.codigo, label.tipo, customLogoUrl]);
 
   const headerTitle = getHeaderTitle(label.tipo);
   const aspectRatio = widthMm / heightMm;
@@ -143,7 +146,10 @@ export function PrintSheetContainer({
     Promise.all(
       labels.map(async (l) => ({
         codigo: l.codigo,
-        url: await generateQrDataUrl(l.codigo, 460),
+        url: await generateQrDataUrl(l.codigo, 460, {
+          withLogo: l.tipo === 'GAYLORD',
+          customLogoUrl,
+        }),
       }))
     ).then((entries) => {
       if (!active) return;
@@ -156,7 +162,7 @@ export function PrintSheetContainer({
     return () => {
       active = false;
     };
-  }, [labels]);
+  }, [labels, customLogoUrl]);
 
   if (labels.length === 0) return null;
   const isLowHeight = heightMm < 75;

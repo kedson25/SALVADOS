@@ -9,19 +9,127 @@ export interface LabelData {
   subtitulo?: string;
 }
 
-export async function generateQrDataUrl(value: string, width = 360): Promise<string> {
-  return QRCode.toDataURL(value, {
+export interface QrOptions {
+  withLogo?: boolean;
+  customLogoUrl?: string | null;
+}
+
+const DEFAULT_LOGO_URL = '/assets/logo-etiqueta.png';
+let cachedLogoPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadLogoForQr(src: string): Promise<HTMLImageElement | null> {
+  if (src === DEFAULT_LOGO_URL && cachedLogoPromise) {
+    return cachedLogoPromise;
+  }
+  const p = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  if (src === DEFAULT_LOGO_URL) {
+    cachedLogoPromise = p;
+  }
+  return p;
+}
+
+function drawRoundedWhiteBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+}
+
+export async function generateQrDataUrl(
+  value: string,
+  width = 360,
+  options?: QrOptions
+): Promise<string> {
+  const withLogo = Boolean(options?.withLogo);
+  const baseDataUrl = await QRCode.toDataURL(value, {
     width,
     margin: 1,
-    errorCorrectionLevel: 'M',
+    errorCorrectionLevel: withLogo ? 'H' : 'M',
     color: {
       dark: '#000000',
       light: '#FFFFFF',
     },
   });
-}
 
-const DEFAULT_LOGO_URL = '/assets/logo-etiqueta.png';
+  if (!withLogo || typeof document === 'undefined') {
+    return baseDataUrl;
+  }
+
+  try {
+    const logoImg = await loadLogoForQr(options?.customLogoUrl || DEFAULT_LOGO_URL);
+    if (!logoImg) return baseDataUrl;
+
+    const qrImg = await new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = baseDataUrl;
+    });
+    if (!qrImg) return baseDataUrl;
+
+    const canvas = document.createElement('canvas');
+    const size = qrImg.naturalWidth || width;
+    canvas.width = size;
+    canvas.height = qrImg.naturalHeight || width;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return baseDataUrl;
+
+    ctx.drawImage(qrImg, 0, 0, canvas.width, canvas.height);
+
+    const aspect = (logoImg.naturalWidth || 1674) / (logoImg.naturalHeight || 1210);
+    const maxLogoW = canvas.width * 0.22;
+    const maxLogoH = canvas.height * 0.18;
+    let drawW = maxLogoW;
+    let drawH = drawW / aspect;
+    if (drawH > maxLogoH) {
+      drawH = maxLogoH;
+      drawW = drawH * aspect;
+    }
+
+    const padX = Math.max(3, canvas.width * 0.025);
+    const padY = Math.max(3, canvas.height * 0.025);
+    const boxW = drawW + padX * 2;
+    const boxH = drawH + padY * 2;
+    const boxX = (canvas.width - boxW) / 2;
+    const boxY = (canvas.height - boxH) / 2;
+
+    drawRoundedWhiteBox(ctx, boxX, boxY, boxW, boxH, Math.max(4, canvas.width * 0.025));
+    ctx.drawImage(
+      logoImg,
+      (canvas.width - drawW) / 2,
+      (canvas.height - drawH) / 2,
+      drawW,
+      drawH
+    );
+
+    return canvas.toDataURL('image/png');
+  } catch {
+    return baseDataUrl;
+  }
+}
 
 async function resolveLogoForPdf(
   customLogoUrl?: string | null
@@ -74,7 +182,10 @@ export async function exportLabelsToPdf(
     for (let i = 0; i < labels.length; i++) {
       if (i > 0) doc.addPage([w, h], orientation);
       const item = labels[i];
-      const qrDataUrl = await generateQrDataUrl(item.codigo, 460);
+      const qrDataUrl = await generateQrDataUrl(item.codigo, 460, {
+        withLogo: item.tipo === 'GAYLORD',
+        customLogoUrl,
+      });
       drawSingleLabelOnPdf(doc, item, 0, 0, w, h, qrDataUrl, logoInfo);
     }
 
@@ -107,7 +218,10 @@ export async function exportLabelsToPdf(
     const x = margin + col * (cellW + gap);
     const y = margin + row * (cellH + gap);
 
-    const qrDataUrl = await generateQrDataUrl(labels[i].codigo, 420);
+    const qrDataUrl = await generateQrDataUrl(labels[i].codigo, 420, {
+      withLogo: labels[i].tipo === 'GAYLORD',
+      customLogoUrl,
+    });
     drawSingleLabelOnPdf(doc, labels[i], x, y, cellW, cellH, qrDataUrl, logoInfo);
   }
 
