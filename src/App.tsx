@@ -5,8 +5,10 @@ import {
   Download,
   Plus,
   Printer,
-  QrCode,
   RefreshCw,
+  Save,
+  Settings,
+  X,
 } from 'lucide-react';
 import { LabelCard, PrintSheetContainer } from './components/LabelPreview.tsx';
 import {
@@ -18,8 +20,15 @@ import {
   createGaylordsFirestore,
   createPacoteFirestore,
   formatFirestoreUiError,
+  formatGaylordCode,
+  formatSemid,
+  parseGaylordNumber,
+  parseSemidNumber,
   subscribeGaylords,
   subscribePacotes,
+  subscribeSequenceControl,
+  updateSequenceControlFirestore,
+  type SequenceControlState,
 } from './lib/firestoreStore.ts';
 import { exportLabelsToPdf, generateQrDataUrl, type LabelData } from './lib/qrAndPdf.ts';
 import type { ConfiguracaoEtiqueta, GaylordComContagem, PacoteSemid } from './types/ssp21.ts';
@@ -88,7 +97,6 @@ export default function App() {
   const [quantidadeItens, setQuantidadeItens] = useState(1);
   const [gaylordId, setGaylordId] = useState('');
   const [observacao, setObservacao] = useState('');
-  const [ultimoPacoteRegistrado, setUltimoPacoteRegistrado] = useState<PacoteSemid | null>(null);
 
   // Campos de Geração de Gaylord HU
   const [qtdGaylords, setQtdGaylords] = useState(1);
@@ -96,8 +104,10 @@ export default function App() {
 
   // Pacotes SEMID e Gaylords cadastrados no Firestore + miniaturas de QR Code
   const [allPacotes, setAllPacotes] = useState<PacoteSemid[]>([]);
+  const [loadingPacotes, setLoadingPacotes] = useState(true);
   const [pacoteQrMap, setPacoteQrMap] = useState<Record<string, string>>({});
   const [allGaylords, setAllGaylords] = useState<GaylordComContagem[]>([]);
+  const [loadingGaylords, setLoadingGaylords] = useState(true);
   const [gaylordQrMap, setGaylordQrMap] = useState<Record<string, string>>({});
 
   // Feedback de ação
@@ -107,30 +117,44 @@ export default function App() {
   const [rulesCopied, setRulesCopied] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
-  // Última etiqueta SEMID para restaurar o QR ao voltar para a aba SEMID
-  const [lastSemidLabel, setLastSemidLabel] = useState<LabelData>({
-    tipo: 'PACOTE',
-    codigo: 'SEMID_SSP21_5136',
+  // Configuração de sequência (último SEMID e último Gaylord)
+  const [sequenceState, setSequenceState] = useState<SequenceControlState>({
+    semid_atual: 5135,
+    gaylord_atual: 324,
+    atualizado_em: '',
   });
+  const [configOpen, setConfigOpen] = useState(false);
+  const [cfgSemidInput, setCfgSemidInput] = useState('5135');
+  const [cfgGaylordInput, setCfgGaylordInput] = useState('324');
+  const [savingConfig, setSavingConfig] = useState(false);
 
-  // Etiquetas na pré-visualização
-  const [previewLabels, setPreviewLabels] = useState<LabelData[]>([
-    { tipo: 'PACOTE', codigo: 'SEMID_SSP21_5136' },
-  ]);
+  // Etiquetas na pré-visualização (permanecem em branco até começar a digitar ou selecionar)
+  const [previewLabels, setPreviewLabels] = useState<LabelData[]>([]);
 
   // Folha oculta para impressão
   const [printLabels, setPrintLabels] = useState<LabelData[]>([]);
 
+  // Listener da sequência atual no Firestore (sequences/control)
+  useEffect(() => {
+    const unsubscribe = subscribeSequenceControl((state) => {
+      setSequenceState(state);
+    });
+    return () => unsubscribe();
+  }, [retryTick]);
+
   // Listener em tempo real no Firestore (coleção gaylords)
   useEffect(() => {
+    setLoadingGaylords(true);
     const unsubscribe = subscribeGaylords(
       (items) => {
         setAllGaylords(items);
+        setLoadingGaylords(false);
         setErroForm((prev) =>
           prev && prev.includes('Permissão negada no Firestore') ? null : prev
         );
       },
       (err) => {
+        setLoadingGaylords(false);
         setErroForm(formatFirestoreUiError(err));
       }
     );
@@ -139,30 +163,14 @@ export default function App() {
 
   // Listener em tempo real no Firestore (coleção pacotes)
   useEffect(() => {
+    setLoadingPacotes(true);
     const unsubscribe = subscribePacotes(
       (items) => {
         setAllPacotes(items);
-        if (items.length === 0) return;
-        const latest = items[0];
-        const latestLabel: LabelData = {
-          tipo: 'PACOTE',
-          codigo: latest.semid,
-          subtitulo: latest.descricao,
-        };
-        setLastSemidLabel(latestLabel);
-        setUltimoPacoteRegistrado((prev) => prev ?? latest);
-        setPreviewLabels((prev) => {
-          if (
-            prev.length === 1 &&
-            prev[0].tipo === 'PACOTE' &&
-            prev[0].codigo === 'SEMID_SSP21_5136'
-          ) {
-            return [latestLabel];
-          }
-          return prev;
-        });
+        setLoadingPacotes(false);
       },
       (err) => {
+        setLoadingPacotes(false);
         setErroForm((prev) => prev ?? formatFirestoreUiError(err));
       }
     );
@@ -215,19 +223,87 @@ export default function App() {
 
   const openGaylords = allGaylords.filter((g) => g.status === 'ABERTO');
 
+  const parsedCfgSemid = parseSemidNumber(cfgSemidInput);
+  const parsedCfgGaylord = parseGaylordNumber(cfgGaylordInput);
+
+  const handleToggleConfig = () => {
+    setErroForm(null);
+    if (!configOpen) {
+      setCfgSemidInput(String(sequenceState.semid_atual));
+      setCfgGaylordInput(String(sequenceState.gaylord_atual));
+    }
+    setConfigOpen((prev) => !prev);
+  };
+
+  const handleSaveSequenceConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    if (parsedCfgSemid === null) {
+      setErroForm('Informe um número ou código SEMID válido (ex.: 5136 ou SEMID_SSP21_5136).');
+      return;
+    }
+    if (parsedCfgGaylord === null) {
+      setErroForm('Informe um número ou código Gaylord válido (ex.: 324 ou G0324_SSP21).');
+      return;
+    }
+
+    setSavingConfig(true);
+    setErroForm(null);
+    setAvisoEtiqueta(null);
+    try {
+      const updated = await updateSequenceControlFirestore({
+        semidAtual: parsedCfgSemid,
+        gaylordAtual: parsedCfgGaylord,
+      });
+      setSequenceState(updated);
+      const nextSemid = formatSemid(updated.semid_atual + 1);
+      const nextGaylord = formatGaylordCode(updated.gaylord_atual + 1);
+
+      if (modoCadastro === 'PACOTE' && descricaoPacote.trim()) {
+        setPreviewLabels([
+          {
+            tipo: 'PACOTE',
+            codigo: nextSemid,
+            subtitulo: descricaoPacote.trim(),
+          },
+        ]);
+      }
+      if (modoCadastro === 'GAYLORD' && obsGaylord.trim()) {
+        setPreviewLabels([{ tipo: 'GAYLORD', codigo: nextGaylord }]);
+      }
+
+      setConfigOpen(false);
+      setAvisoEtiqueta(
+        `Sequência salva. Próximo SEMID: ${nextSemid} | Próximo Gaylord: ${nextGaylord}.`
+      );
+    } catch (err: unknown) {
+      setErroForm(formatFirestoreUiError(err));
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   const handleSwitchMode = (nextMode: 'PACOTE' | 'GAYLORD') => {
     setModoCadastro(nextMode);
     setErroForm(null);
     setAvisoEtiqueta(null);
     if (nextMode === 'GAYLORD') {
-      setPreviewLabels([
-        {
-          tipo: 'GAYLORD',
-          codigo: allGaylords.length > 0 ? allGaylords[0].codigo : 'G0325_SSP21',
-        },
-      ]);
+      setPreviewLabels(
+        obsGaylord.trim()
+          ? [{ tipo: 'GAYLORD', codigo: formatGaylordCode(sequenceState.gaylord_atual + 1) }]
+          : []
+      );
     } else {
-      setPreviewLabels([lastSemidLabel]);
+      setPreviewLabels(
+        descricaoPacote.trim()
+          ? [
+              {
+                tipo: 'PACOTE',
+                codigo: formatSemid(sequenceState.semid_atual + 1),
+                subtitulo: descricaoPacote.trim(),
+              },
+            ]
+          : []
+      );
     }
   };
 
@@ -270,8 +346,6 @@ export default function App() {
         codigo: pacote.semid,
         subtitulo: pacote.descricao,
       };
-      setUltimoPacoteRegistrado(pacote);
-      setLastSemidLabel(nextLabel);
       setPreviewLabels([nextLabel]);
       setAvisoEtiqueta(`Pacote ${pacote.semid} salvo no Firebase.`);
 
@@ -333,30 +407,135 @@ export default function App() {
           {/* Coluna Esquerda: Registrar Pacote SEMID ou Gerar Gaylord + Lista de Gaylords quando em modo Gaylord */}
           <div className="lg:col-span-6 space-y-5">
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('PACOTE')}
+                    className={`flex-1 py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
+                      modoCadastro === 'PACOTE'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Registrar Pacote (SEMID)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('GAYLORD')}
+                    className={`flex-1 py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
+                      modoCadastro === 'GAYLORD'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Gerar Gaylord (HU)
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => handleSwitchMode('PACOTE')}
-                  className={`flex-1 py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
-                    modoCadastro === 'PACOTE'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                  onClick={handleToggleConfig}
+                  title="Configurar último SEMID e Gaylord"
+                  className={`p-2.5 rounded-lg border text-xs font-semibold transition-colors shrink-0 ${
+                    configOpen
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
                   }`}
                 >
-                  Registrar Pacote (SEMID)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchMode('GAYLORD')}
-                  className={`flex-1 py-2 px-3 text-xs font-semibold rounded-md transition-colors ${
-                    modoCadastro === 'GAYLORD'
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Gerar Gaylord (HU)
+                  <Settings className="w-4 h-4" />
                 </button>
               </div>
+
+              {configOpen && (
+                <form
+                  onSubmit={handleSaveSequenceConfig}
+                  className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                      Configurar último ID gerado
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setConfigOpen(false)}
+                      className="p-1 text-slate-500 hover:text-slate-900 rounded"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-800 mb-1">
+                        Último SEMID
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgSemidInput}
+                        onChange={(e) => setCfgSemidInput(e.target.value)}
+                        placeholder="Ex.: 5136 ou SEMID_SSP21_5136"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                      <p className="mt-1 text-[11px] font-mono text-slate-600">
+                        {parsedCfgSemid !== null ? (
+                          <>
+                            Próximo:{' '}
+                            <span className="font-semibold text-slate-900">
+                              {formatSemid(parsedCfgSemid + 1)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-red-600">Código SEMID inválido</span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-800 mb-1">
+                        Último Gaylord
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgGaylordInput}
+                        onChange={(e) => setCfgGaylordInput(e.target.value)}
+                        placeholder="Ex.: 324 ou G0324_SSP21"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                      <p className="mt-1 text-[11px] font-mono text-slate-600">
+                        {parsedCfgGaylord !== null ? (
+                          <>
+                            Próximo:{' '}
+                            <span className="font-semibold text-slate-900">
+                              {formatGaylordCode(parsedCfgGaylord + 1)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-red-600">Código Gaylord inválido</span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setConfigOpen(false)}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingConfig || parsedCfgSemid === null || parsedCfgGaylord === null}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingConfig ? 'Salvando...' : 'Salvar sequência'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {erroForm && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 space-y-2">
@@ -414,7 +593,22 @@ export default function App() {
                       required
                       maxLength={300}
                       value={descricaoPacote}
-                      onChange={(e) => setDescricaoPacote(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDescricaoPacote(val);
+                        const clean = val.trim();
+                        if (clean) {
+                          setPreviewLabels([
+                            {
+                              tipo: 'PACOTE',
+                              codigo: formatSemid(sequenceState.semid_atual + 1),
+                              subtitulo: clean,
+                            },
+                          ]);
+                        } else {
+                          setPreviewLabels([]);
+                        }
+                      }}
                       placeholder="Ex.: Celular Samsung, Fone Bluetooth, 6 garrafas..."
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                     />
@@ -519,7 +713,20 @@ export default function App() {
                         type="text"
                         maxLength={300}
                         value={obsGaylord}
-                        onChange={(e) => setObsGaylord(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setObsGaylord(val);
+                          if (val.trim()) {
+                            setPreviewLabels([
+                              {
+                                tipo: 'GAYLORD',
+                                codigo: formatGaylordCode(sequenceState.gaylord_atual + 1),
+                              },
+                            ]);
+                          } else {
+                            setPreviewLabels([]);
+                          }
+                        }}
                         placeholder="Ex.: Corredor B, Doca 02..."
                         className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                       />
@@ -569,7 +776,25 @@ export default function App() {
                 </div>
 
                 <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
-                  {allPacotes.length === 0 ? (
+                  {loadingPacotes ? (
+                    Array.from({ length: 4 }).map((_, idx) => (
+                      <div key={idx} className="px-4 py-3 flex items-center gap-3.5 animate-pulse">
+                        <div className="w-14 h-14 bg-slate-200 rounded-lg shrink-0" />
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <div className="h-3.5 w-32 bg-slate-200 rounded" />
+                            <div className="h-3.5 w-16 bg-slate-200 rounded" />
+                          </div>
+                          <div className="h-3 w-48 bg-slate-200 rounded" />
+                          <div className="h-2.5 w-40 bg-slate-100 rounded" />
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="w-8 h-8 bg-slate-200 rounded-lg" />
+                          <div className="w-8 h-8 bg-slate-200 rounded-lg" />
+                        </div>
+                      </div>
+                    ))
+                  ) : allPacotes.length === 0 ? (
                     <div className="p-6 text-center text-xs text-slate-500">
                       Nenhum produto SEMID registrado ainda.
                     </div>
@@ -587,8 +812,6 @@ export default function App() {
                         <div
                           key={p.id}
                           onClick={() => {
-                            setUltimoPacoteRegistrado(p);
-                            setLastSemidLabel(labelData);
                             setPreviewLabels([labelData]);
                             setAvisoEtiqueta(`Etiqueta ${p.semid} selecionada.`);
                           }}
@@ -604,7 +827,7 @@ export default function App() {
                                 className="w-full h-full object-contain"
                               />
                             ) : (
-                              <QrCode className="w-6 h-6 text-slate-300" />
+                              <div className="w-full h-full bg-slate-200 rounded animate-pulse" />
                             )}
                           </div>
 
@@ -664,7 +887,25 @@ export default function App() {
                 </div>
 
                 <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
-                  {allGaylords.length === 0 ? (
+                  {loadingGaylords ? (
+                    Array.from({ length: 4 }).map((_, idx) => (
+                      <div key={idx} className="px-4 py-3 flex items-center gap-3.5 animate-pulse">
+                        <div className="w-14 h-14 bg-slate-200 rounded-lg shrink-0" />
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <div className="h-3.5 w-28 bg-slate-200 rounded" />
+                            <div className="h-3.5 w-16 bg-slate-200 rounded" />
+                          </div>
+                          <div className="h-3 w-44 bg-slate-200 rounded" />
+                          <div className="h-2.5 w-36 bg-slate-100 rounded" />
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="w-8 h-8 bg-slate-200 rounded-lg" />
+                          <div className="w-8 h-8 bg-slate-200 rounded-lg" />
+                        </div>
+                      </div>
+                    ))
+                  ) : allGaylords.length === 0 ? (
                     <div className="p-6 text-center text-xs text-slate-500">
                       Nenhum Gaylord cadastrado ainda.
                     </div>
@@ -692,7 +933,7 @@ export default function App() {
                                 className="w-full h-full object-contain"
                               />
                             ) : (
-                              <QrCode className="w-6 h-6 text-slate-300" />
+                              <div className="w-full h-full bg-slate-200 rounded animate-pulse" />
                             )}
                           </div>
 
@@ -781,48 +1022,31 @@ export default function App() {
               </div>
             )}
 
-            {modoCadastro === 'PACOTE' && ultimoPacoteRegistrado && (
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs grid grid-cols-2 gap-2">
-                <div>
-                  <span className="text-slate-500">Produto:</span>{' '}
-                  <span className="font-semibold text-slate-900">
-                    {ultimoPacoteRegistrado.descricao}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500">Gaylord:</span>{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {ultimoPacoteRegistrado.gaylord_codigo ?? 'Aguardando'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500">Quantidade:</span>{' '}
-                  <span className="font-mono font-semibold text-slate-900">
-                    {ultimoPacoteRegistrado.quantidade} item(ns)
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500">Operador:</span>{' '}
-                  <span className="font-medium text-slate-900">
-                    {ultimoPacoteRegistrado.criado_por_nome}
-                  </span>
-                </div>
-              </div>
-            )}
-
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col items-center gap-4 max-h-[460px] overflow-y-auto">
-              {previewLabels.slice(0, 5).map((lbl, idx) => (
-                <LabelCard
-                  key={`${lbl.codigo}-${idx}`}
-                  label={lbl}
-                  widthMm={labelConfig.largura_mm}
-                  heightMm={labelConfig.altura_mm}
+              {previewLabels.length === 0 ? (
+                <div
+                  className="bg-white border border-slate-300 mx-auto"
+                  style={{
+                    width: `${Math.min(340, Math.max(220, labelConfig.largura_mm * 3.1))}px`,
+                    aspectRatio: `${labelConfig.largura_mm / labelConfig.altura_mm}`,
+                  }}
                 />
-              ))}
-              {previewLabels.length > 5 && (
-                <p className="text-xs text-slate-500">
-                  + {previewLabels.length - 5} etiqueta(s) incluída(s) na impressão e PDF
-                </p>
+              ) : (
+                <>
+                  {previewLabels.slice(0, 5).map((lbl, idx) => (
+                    <LabelCard
+                      key={`${lbl.codigo}-${idx}`}
+                      label={lbl}
+                      widthMm={labelConfig.largura_mm}
+                      heightMm={labelConfig.altura_mm}
+                    />
+                  ))}
+                  {previewLabels.length > 5 && (
+                    <p className="text-xs text-slate-500">
+                      + {previewLabels.length - 5} etiqueta(s) incluída(s) na impressão e PDF
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </div>

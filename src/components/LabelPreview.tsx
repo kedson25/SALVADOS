@@ -105,7 +105,7 @@ export function LabelCard({
             className="flex-1 min-h-0 max-h-full max-w-full object-contain"
           />
         ) : (
-          <div className="w-24 h-24 bg-slate-100 animate-pulse" />
+          <div className="w-36 h-36 bg-slate-200 rounded-md animate-pulse" />
         )}
         {label.subtitulo && (
           <div

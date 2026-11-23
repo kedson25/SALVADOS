@@ -17,12 +17,128 @@ const SEQUENCE_DOC_PATH = 'sequences/control';
 const DEFAULT_SEMID_BASE = 5135;
 const DEFAULT_GAYLORD_BASE = 324;
 
-function formatSemid(num: number): string {
+export function formatSemid(num: number): string {
   return `SEMID_SSP21_${num}`;
 }
 
-function formatGaylordCode(num: number): string {
+export function formatGaylordCode(num: number): string {
   return `G${String(num).padStart(4, '0')}_SSP21`;
+}
+
+export function parseSemidNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const val = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  const match = trimmed.match(/^SEMID[_\-\s]*(?:SSP21[_\-\s]*)?(\d+)$/i);
+  if (!match) return null;
+  const val = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(val) && val >= 0 ? val : null;
+}
+
+export function parseGaylordNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const val = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  const match = trimmed.match(/^G(\d+)(?:[_\-\s]*SSP21)?$/i);
+  if (!match) return null;
+  const val = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(val) && val >= 0 ? val : null;
+}
+
+export interface SequenceControlState {
+  semid_atual: number;
+  gaylord_atual: number;
+  atualizado_em: string;
+}
+
+export function subscribeSequenceControl(
+  onData: (state: SequenceControlState) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const seqRef = doc(db, 'sequences', 'control');
+  return onSnapshot(
+    seqRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData({
+          semid_atual: DEFAULT_SEMID_BASE,
+          gaylord_atual: DEFAULT_GAYLORD_BASE,
+          atualizado_em: '',
+        });
+        return;
+      }
+      const d = snap.data();
+      onData({
+        semid_atual: Number(d.semid_atual ?? DEFAULT_SEMID_BASE),
+        gaylord_atual: Number(d.gaylord_atual ?? DEFAULT_GAYLORD_BASE),
+        atualizado_em: String(d.atualizado_em ?? ''),
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, SEQUENCE_DOC_PATH);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    }
+  );
+}
+
+export async function updateSequenceControlFirestore(input: {
+  semidAtual: number;
+  gaylordAtual: number;
+}): Promise<SequenceControlState> {
+  const cleanSemid = Math.floor(Number(input.semidAtual));
+  const cleanGaylord = Math.floor(Number(input.gaylordAtual));
+
+  if (!Number.isSafeInteger(cleanSemid) || cleanSemid < 0) {
+    throw new Error('Número do último SEMID inválido.');
+  }
+  if (!Number.isSafeInteger(cleanGaylord) || cleanGaylord < 0) {
+    throw new Error('Número do último Gaylord inválido.');
+  }
+
+  try {
+    const updated = await runTransaction(db, async (tx) => {
+      const seqRef = doc(db, 'sequences', 'control');
+      const now = new Date().toISOString();
+
+      tx.set(seqRef, {
+        semid_atual: cleanSemid,
+        gaylord_atual: cleanGaylord,
+        atualizado_em: now,
+      });
+
+      const histId = makeUuid();
+      tx.set(doc(db, 'historico', histId), {
+        id: histId,
+        entidade: 'SEQUENCIA',
+        identificador: `SEMID=${cleanSemid} | GAYLORD=${cleanGaylord}`,
+        acao: 'AJUSTE_SEQUENCIA',
+        operador_id: DEFAULT_OPERATOR_ID,
+        operador_nome: DEFAULT_OPERATOR_NAME,
+        criado_em: now,
+      });
+
+      return {
+        semid_atual: cleanSemid,
+        gaylord_atual: cleanGaylord,
+        atualizado_em: now,
+      };
+    });
+
+    return updated;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, SEQUENCE_DOC_PATH);
+  }
 }
 
 function makeUuid(): string {
