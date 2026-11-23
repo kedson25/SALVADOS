@@ -64,6 +64,12 @@ export function LabelCard({
         className={`bg-black text-white text-center font-bold tracking-wide px-2 leading-tight shrink-0 ${
           isLowHeight ? 'py-1 text-[10px]' : 'py-2 text-xs sm:text-sm'
         }`}
+        style={{
+          backgroundColor: '#000000',
+          color: '#ffffff',
+          WebkitPrintColorAdjust: 'exact',
+          printColorAdjust: 'exact',
+        }}
       >
         {headerTitle}
       </div>
@@ -76,6 +82,12 @@ export function LabelCard({
         className={`bg-black text-white text-center font-bold px-2 tracking-wide leading-tight break-all shrink-0 ${
           isLowHeight ? 'py-1 text-xs' : 'py-2 text-sm sm:text-base'
         }`}
+        style={{
+          backgroundColor: '#000000',
+          color: '#ffffff',
+          WebkitPrintColorAdjust: 'exact',
+          printColorAdjust: 'exact',
+        }}
       >
         {label.codigo}
       </div>
@@ -182,6 +194,12 @@ export function PrintSheetContainer({
               className={`bg-black text-white text-center font-bold px-2 leading-tight shrink-0 ${
                 isLowHeight ? 'py-0.5 text-[10px]' : 'py-1.5 text-xs'
               }`}
+              style={{
+                backgroundColor: '#000000',
+                color: '#ffffff',
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
             >
               {getHeaderTitle(label.tipo)}
             </div>
@@ -192,6 +210,12 @@ export function PrintSheetContainer({
               className={`bg-black text-white text-center font-bold px-2 leading-tight shrink-0 ${
                 isLowHeight ? 'py-0.5 text-xs' : 'py-1.5 text-sm'
               }`}
+              style={{
+                backgroundColor: '#000000',
+                color: '#ffffff',
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
             >
               {label.codigo}
             </div>

@@ -23,6 +23,19 @@
 }
 
 @media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   body * {
     visibility: hidden;
   }
@@ -30,6 +43,8 @@
   #print-label-sheet,
   #print-label-sheet * {
     visibility: visible;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   #print-label-sheet {
@@ -37,7 +52,8 @@
     left: 0;
     top: 0;
     width: 100%;
-    background: #ffffff;
+    padding: 4mm;
+    background: #ffffff !important;
   }
 
   .print-break-after {
