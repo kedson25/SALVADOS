@@ -165,7 +165,6 @@ export default function App() {
   const [descricaoPacote, setDescricaoPacote] = useState('');
   const [categoria, setCategoria] = useState('');
   const [quantidadeItens, setQuantidadeItens] = useState(1);
-  const [gaylordId, setGaylordId] = useState('');
   const [observacao, setObservacao] = useState('');
 
   // Pacotes SEMID e Gaylords cadastrados no Firestore + miniaturas de QR Code
@@ -373,8 +372,6 @@ export default function App() {
       active = false;
     };
   }, [modoCadastro, allGaylords]);
-
-  const openGaylords = allGaylords.filter((g) => g.status === 'ABERTO');
 
   const parsedCfgSemid = parseSemidNumber(cfgSemidInput);
   const parsedCfgGaylord = parseGaylordNumber(cfgGaylordInput);
@@ -717,20 +714,6 @@ export default function App() {
     }
   };
 
-  const handleQuickCreateGaylord = async () => {
-    setErroForm(null);
-    try {
-      const [created] = await createGaylordsFirestore(1);
-      if (created) {
-        setGaylordId(created.id);
-        setPreviewLabels([{ tipo: 'GAYLORD', codigo: created.codigo }]);
-        setAvisoEtiqueta(`Gaylord ${created.codigo} criado e selecionado.`);
-      }
-    } catch (err: unknown) {
-      setErroForm(formatFirestoreUiError(err));
-    }
-  };
-
   const handleRegistrarPacote = async (e: FormEvent) => {
     e.preventDefault();
     if (!descricaoPacote.trim()) {
@@ -748,7 +731,7 @@ export default function App() {
         categoria: categoria.trim(),
         quantidade: Math.max(1, Number(quantidadeItens) || 1),
         observacao: observacao.trim(),
-        gaylord_id: gaylordId || null,
+        gaylord_id: null,
       });
 
       const nextLabel: LabelData = {
@@ -980,9 +963,6 @@ export default function App() {
     setAvisoEtiqueta(null);
     try {
       await deleteGaylordFirestore(codigo);
-      if (gaylordId === codigo) {
-        setGaylordId('');
-      }
       setSelectedGaylords((prev) => prev.filter((id) => id !== codigo));
       setPreviewLabels((prev) => prev.filter((l) => l.codigo !== codigo));
       setAvisoEtiqueta(`Gaylord ${codigo} apagado.`);
@@ -1002,9 +982,6 @@ export default function App() {
     try {
       for (const codigo of toDelete) {
         await deleteGaylordFirestore(codigo);
-        if (gaylordId === codigo) {
-          setGaylordId('');
-        }
       }
       setSelectedGaylords([]);
       setPreviewLabels([]);
@@ -1278,33 +1255,6 @@ export default function App() {
                         className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                       />
                     </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-medium text-slate-700">
-                        Gaylord de armazenamento
-                      </label>
-                      <button
-                        type="button"
-                        onClick={handleQuickCreateGaylord}
-                        className="text-[11px] font-semibold text-slate-700 hover:text-slate-950 underline"
-                      >
-                        + Novo Gaylord
-                      </button>
-                    </div>
-                    <select
-                      value={gaylordId}
-                      onChange={(e) => setGaylordId(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
-                    >
-                      <option value="">Aguardando armazenamento</option>
-                      {openGaylords.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.codigo} ({g.total_pacotes} pct)
-                        </option>
-                      ))}
-                    </select>
                   </div>
 
                   <div>
