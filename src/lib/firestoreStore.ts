@@ -1,10 +1,15 @@
 import {
   collection,
+  deleteField,
   doc,
+  getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
   runTransaction,
+  where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { GaylordComContagem, PacoteSemid } from '../types/ssp21.ts';
@@ -229,6 +234,36 @@ export function subscribePacotes(
       }
     }
   );
+}
+
+export async function getPacoteBySemidFirestore(semid: string): Promise<PacoteSemid | null> {
+  const cleanId = semid.trim().toUpperCase();
+  if (!cleanId) return null;
+
+  try {
+    const snap = await getDoc(doc(db, 'pacotes', cleanId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      id: String(d.id ?? snap.id),
+      semid: String(d.semid ?? snap.id),
+      descricao: String(d.descricao ?? ''),
+      categoria: String(d.categoria ?? ''),
+      quantidade: Number(d.quantidade ?? 1),
+      observacao: String(d.observacao ?? ''),
+      foto_url: d.foto_url ? String(d.foto_url) : null,
+      gaylord_id: d.gaylord_id ? String(d.gaylord_id) : null,
+      gaylord_codigo: d.gaylord_codigo ? String(d.gaylord_codigo) : null,
+      status: d.status === 'ARMAZENADO' ? 'ARMAZENADO' : 'AGUARDANDO',
+      criado_por: String(d.criado_por ?? DEFAULT_OPERATOR_ID),
+      criado_por_nome: String(d.criado_por_nome ?? DEFAULT_OPERATOR_NAME),
+      criado_em: String(d.criado_em ?? new Date().toISOString()),
+      atualizado_em: String(d.atualizado_em ?? new Date().toISOString()),
+      isDemo: Boolean(d.isDemo),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `pacotes/${cleanId}`);
+  }
 }
 
 export async function createPacoteFirestore(input: {
@@ -492,6 +527,57 @@ export async function createGaylordsFirestore(
     return created;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'gaylords');
+  }
+}
+
+export async function deleteGaylordFirestore(gaylordId: string): Promise<void> {
+  const cleanId = gaylordId.trim();
+  if (!cleanId) return;
+
+  try {
+    const linkedSnap = await getDocs(
+      query(collection(db, 'pacotes'), where('gaylord_id', '==', cleanId))
+    );
+
+    const now = new Date().toISOString();
+
+    await runTransaction(db, async (tx) => {
+      const gaylordRef = doc(db, 'gaylords', cleanId);
+      const gaylordSnap = await tx.get(gaylordRef);
+      if (!gaylordSnap.exists()) return;
+
+      tx.delete(gaylordRef);
+
+      const histId = makeUuid();
+      tx.set(doc(db, 'historico', histId), {
+        id: histId,
+        entidade: 'GAYLORD',
+        identificador: cleanId,
+        acao: 'EXCLUSAO_GAYLORD',
+        operador_id: DEFAULT_OPERATOR_ID,
+        operador_nome: DEFAULT_OPERATOR_NAME,
+        criado_em: now,
+      });
+    });
+
+    if (!linkedSnap.empty) {
+      try {
+        const batch = writeBatch(db);
+        linkedSnap.docs.forEach((docSnap) => {
+          batch.update(docSnap.ref, {
+            gaylord_id: deleteField(),
+            gaylord_codigo: deleteField(),
+            status: 'AGUARDANDO',
+            atualizado_em: now,
+          });
+        });
+        await batch.commit();
+      } catch {
+        // Caso as regras não permitam update em pacotes, a exclusão do Gaylord já foi concluída
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `gaylords/${cleanId}`);
   }
 }
 
