@@ -165,92 +165,111 @@ export function PrintSheetContainer({
   }, [labels, customLogoUrl]);
 
   if (labels.length === 0) return null;
-  const isLowHeight = heightMm < 75;
+  const useFourPerPage = modo === 'a4_grade' || labels.length > 1;
+  const cardWidthMm = useFourPerPage ? 90 : widthMm;
+  const cardHeightMm = useFourPerPage ? 90 : heightMm;
+  const isLowHeight = cardHeightMm < 75;
   const logoSrc = customLogoUrl || DEFAULT_LOGO_URL;
+
+  const pages: LabelData[][] = [];
+  if (useFourPerPage) {
+    for (let i = 0; i < labels.length; i += 4) {
+      pages.push(labels.slice(i, i + 4));
+    }
+  } else {
+    labels.forEach((lbl) => pages.push([lbl]));
+  }
 
   return (
     <div id="print-label-sheet" className="hidden print:block bg-white">
-      <div
-        className={
-          modo === 'a4_grade'
-            ? 'grid grid-cols-2 gap-3 p-4'
-            : 'flex flex-col items-start'
-        }
-      >
-        {labels.map((label, idx) => (
-          <div
-            key={`${label.codigo}-${idx}`}
-            className={`border border-black bg-white flex flex-col overflow-hidden ${
-              modo === 'termica' && idx < labels.length - 1 ? 'print-break-after' : ''
-            }`}
-            style={{
-              width: `${widthMm}mm`,
-              height: `${heightMm}mm`,
-            }}
-          >
-            <div className={`bg-white px-2 flex items-center justify-start shrink-0 ${isLowHeight ? 'py-0.5' : 'py-1'}`}>
-              <img
-                src={logoSrc}
-                alt="Logo da etiqueta"
-                className={`${isLowHeight ? 'h-4' : 'h-6'} w-auto max-w-[120px] object-contain`}
-              />
-            </div>
-
+      {pages.map((pageLabels, pageIdx) => (
+        <div
+          key={`page-${pageIdx}`}
+          className={`${
+            useFourPerPage
+              ? 'grid grid-cols-2 gap-4 p-2 place-items-center'
+              : 'flex flex-col items-start'
+          } ${pageIdx < pages.length - 1 ? 'print-break-after' : ''}`}
+        >
+          {pageLabels.map((label, idx) => (
             <div
-              className={`bg-black text-white text-center font-bold px-2 leading-tight shrink-0 ${
-                isLowHeight ? 'py-0.5 text-[10px]' : 'py-1.5 text-xs'
-              }`}
+              key={`${label.codigo}-${pageIdx}-${idx}`}
+              className="border border-black bg-white flex flex-col overflow-hidden"
               style={{
-                backgroundColor: '#000000',
-                color: '#ffffff',
-                WebkitPrintColorAdjust: 'exact',
-                printColorAdjust: 'exact',
+                width: `${cardWidthMm}mm`,
+                height: `${cardHeightMm}mm`,
               }}
             >
-              {getHeaderTitle(label.tipo)}
-            </div>
-
-            <div className={`bg-white shrink-0 ${isLowHeight ? 'h-0.5' : 'h-1'}`} />
-
-            <div
-              className={`bg-black text-white text-center font-bold px-2 leading-tight shrink-0 ${
-                isLowHeight ? 'py-0.5 text-xs' : 'py-1.5 text-sm'
-              }`}
-              style={{
-                backgroundColor: '#000000',
-                color: '#ffffff',
-                WebkitPrintColorAdjust: 'exact',
-                printColorAdjust: 'exact',
-              }}
-            >
-              {label.codigo}
-            </div>
-
-            <div
-              className={`flex-1 flex flex-col items-center justify-center px-2 min-h-0 bg-white gap-0.5 ${
-                isLowHeight ? 'py-1' : 'py-1.5'
-              }`}
-            >
-              {qrMap[label.codigo] && (
+              <div
+                className={`bg-white px-2 flex items-center justify-start shrink-0 ${
+                  isLowHeight ? 'py-0.5' : 'py-1'
+                }`}
+              >
                 <img
-                  src={qrMap[label.codigo]}
-                  alt={`QR ${label.codigo}`}
-                  className="flex-1 min-h-0 max-h-full max-w-full object-contain"
+                  src={logoSrc}
+                  alt="Logo da etiqueta"
+                  className={`${
+                    isLowHeight ? 'h-4' : 'h-6'
+                  } w-auto max-w-[120px] object-contain`}
                 />
-              )}
-              {label.subtitulo && (
-                <div
-                  className={`w-full text-center font-bold text-black leading-tight line-clamp-2 shrink-0 px-1 ${
-                    isLowHeight ? 'text-[8px]' : 'text-[11px]'
-                  }`}
-                >
-                  {label.subtitulo}
-                </div>
-              )}
+              </div>
+
+              <div
+                className={`bg-black text-white text-center font-bold px-2 leading-tight shrink-0 ${
+                  isLowHeight ? 'py-0.5 text-[10px]' : 'py-1.5 text-xs'
+                }`}
+                style={{
+                  backgroundColor: '#000000',
+                  color: '#ffffff',
+                  WebkitPrintColorAdjust: 'exact',
+                  printColorAdjust: 'exact',
+                }}
+              >
+                {getHeaderTitle(label.tipo)}
+              </div>
+
+              <div className={`bg-white shrink-0 ${isLowHeight ? 'h-0.5' : 'h-1'}`} />
+
+              <div
+                className={`bg-black text-white text-center font-bold px-2 leading-tight shrink-0 ${
+                  isLowHeight ? 'py-0.5 text-xs' : 'py-1.5 text-sm'
+                }`}
+                style={{
+                  backgroundColor: '#000000',
+                  color: '#ffffff',
+                  WebkitPrintColorAdjust: 'exact',
+                  printColorAdjust: 'exact',
+                }}
+              >
+                {label.codigo}
+              </div>
+
+              <div
+                className={`flex-1 flex flex-col items-center justify-center px-2 min-h-0 bg-white gap-0.5 ${
+                  isLowHeight ? 'py-1' : 'py-1.5'
+                }`}
+              >
+                {qrMap[label.codigo] && (
+                  <img
+                    src={qrMap[label.codigo]}
+                    alt={`QR ${label.codigo}`}
+                    className="flex-1 min-h-0 max-h-full max-w-full object-contain"
+                  />
+                )}
+                {label.subtitulo && (
+                  <div
+                    className={`w-full text-center font-bold text-black leading-tight line-clamp-2 shrink-0 px-1 ${
+                      isLowHeight ? 'text-[8px]' : 'text-[11px]'
+                    }`}
+                  >
+                    {label.subtitulo}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

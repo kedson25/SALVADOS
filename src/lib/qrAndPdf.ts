@@ -169,7 +169,10 @@ export async function exportLabelsToPdf(
   if (labels.length === 0) return;
   const logoInfo = await resolveLogoForPdf(customLogoUrl);
 
-  if (config.modo_impressao === 'termica') {
+  // Quando for mais de 1 etiqueta (ou modo A4 em grade), agrupa 4 por página (grade 2x2)
+  const useFourPerPage = config.modo_impressao === 'a4_grade' || labels.length > 1;
+
+  if (!useFourPerPage) {
     const w = Math.max(30, config.largura_mm);
     const h = Math.max(25, config.altura_mm);
     const orientation = w >= h ? 'landscape' : 'portrait';
@@ -197,26 +200,25 @@ export async function exportLabelsToPdf(
     return;
   }
 
-  // Modo A4 em grade
+  // Modo 4 etiquetas por página (Grade 2x2)
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageW = 210;
-  const pageH = 297;
-  const margin = 10;
-  const gap = 4;
-  const cellW = Math.min(92, Math.max(45, config.largura_mm));
-  const cellH = Math.min(130, Math.max(35, config.altura_mm));
-
-  const cols = Math.max(1, Math.floor((pageW - margin * 2 + gap) / (cellW + gap)));
-  const rows = Math.max(1, Math.floor((pageH - margin * 2 + gap) / (cellH + gap)));
-  const perPage = cols * rows;
+  const marginX = 11;
+  const marginY = 14;
+  const gapX = 6;
+  const gapY = 8;
+  const cols = 2;
+  const rows = 2;
+  const perPage = cols * rows; // 4 etiquetas por página
+  const cellW = 91;
+  const cellH = 91;
 
   for (let i = 0; i < labels.length; i++) {
     if (i > 0 && i % perPage === 0) doc.addPage('a4', 'portrait');
     const slot = i % perPage;
     const col = slot % cols;
     const row = Math.floor(slot / cols);
-    const x = margin + col * (cellW + gap);
-    const y = margin + row * (cellH + gap);
+    const x = marginX + col * (cellW + gapX);
+    const y = marginY + row * (cellH + gapY);
 
     const qrDataUrl = await generateQrDataUrl(labels[i].codigo, 420, {
       withLogo: labels[i].tipo === 'GAYLORD',
@@ -225,7 +227,7 @@ export async function exportLabelsToPdf(
     drawSingleLabelOnPdf(doc, labels[i], x, y, cellW, cellH, qrDataUrl, logoInfo);
   }
 
-  doc.save(`etiquetas-a4-ssp21-${labels.length}.pdf`);
+  doc.save(`etiquetas-4porpagina-ssp21-${labels.length}.pdf`);
 }
 
 function drawSingleLabelOnPdf(

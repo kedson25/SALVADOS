@@ -366,6 +366,52 @@ export async function createPacoteFirestore(input: {
   }
 }
 
+export async function deletePacoteFirestore(pacoteId: string): Promise<void> {
+  const cleanId = pacoteId.trim();
+  if (!cleanId) return;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const pacoteRef = doc(db, 'pacotes', cleanId);
+      const pacoteSnap = await tx.get(pacoteRef);
+      if (!pacoteSnap.exists()) return;
+
+      const pData = pacoteSnap.data() as Record<string, unknown>;
+      const targetGaylordId = pData.gaylord_id ? String(pData.gaylord_id).trim() : '';
+      const qtd = Math.max(1, Number(pData.quantidade) || 1);
+
+      if (targetGaylordId) {
+        const gaylordRef = doc(db, 'gaylords', targetGaylordId);
+        const gSnap = await tx.get(gaylordRef);
+        if (gSnap.exists()) {
+          const gData = gSnap.data() as Record<string, unknown>;
+          const nextPacotes = Math.max(0, Number(gData.total_pacotes ?? 0) - 1);
+          const nextItens = Math.max(0, Number(gData.total_itens ?? 0) - qtd);
+          tx.update(gaylordRef, {
+            total_pacotes: nextPacotes,
+            total_itens: nextItens,
+          });
+        }
+      }
+
+      tx.delete(pacoteRef);
+
+      const histId = makeUuid();
+      tx.set(doc(db, 'historico', histId), {
+        id: histId,
+        entidade: 'PACOTE',
+        identificador: cleanId,
+        acao: 'CANCELAMENTO_PACOTE',
+        operador_id: DEFAULT_OPERATOR_ID,
+        operador_nome: DEFAULT_OPERATOR_NAME,
+        criado_em: new Date().toISOString(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `pacotes/${cleanId}`);
+  }
+}
+
 export async function createGaylordsFirestore(
   countInput: number,
   observacaoInput?: string

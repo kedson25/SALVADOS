@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Save,
   Settings,
+  Trash2,
   X,
 } from 'lucide-react';
 import { LabelCard, PrintSheetContainer } from './components/LabelPreview.tsx';
@@ -20,6 +21,7 @@ import {
 import {
   createGaylordsFirestore,
   createPacoteFirestore,
+  deletePacoteFirestore,
   formatFirestoreUiError,
   formatGaylordCode,
   formatSemid,
@@ -60,7 +62,7 @@ service cloud.firestore {
         && request.resource.data.gaylord_atual is number;
     }
     match /pacotes/{pacoteId} {
-      allow read: if true;
+      allow read, delete: if true;
       allow create: if pacoteId.matches('^SEMID_SSP21_[0-9]+$')
         && request.resource.data.descricao is string
         && request.resource.data.descricao.size() >= 1
@@ -119,6 +121,11 @@ export default function App() {
   const [pacotesCopied, setPacotesCopied] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
+  // Seleção múltipla e exclusão de SEMIDs
+  const [selectedSemids, setSelectedSemids] = useState<string[]>([]);
+  const [deletingSemid, setDeletingSemid] = useState<string | null>(null);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+
   // Configuração de sequência (último SEMID e último Gaylord)
   const [sequenceState, setSequenceState] = useState<SequenceControlState>({
     semid_atual: 5135,
@@ -170,6 +177,8 @@ export default function App() {
       (items) => {
         setAllPacotes(items);
         setLoadingPacotes(false);
+        const validSet = new Set(items.map((p) => p.semid));
+        setSelectedSemids((prev) => prev.filter((id) => validSet.has(id)));
       },
       (err) => {
         setLoadingPacotes(false);
@@ -442,6 +451,82 @@ export default function App() {
       setTimeout(() => setPacotesCopied(false), 2500);
     } else {
       setErroForm('Não foi possível copiar para a área de transferência.');
+    }
+  };
+
+  const getSelectedPacoteLabels = (semidList: string[]): LabelData[] => {
+    const selectedSet = new Set(semidList);
+    return allPacotes
+      .filter((p) => selectedSet.has(p.semid))
+      .map((p) => ({
+        tipo: 'PACOTE' as const,
+        codigo: p.semid,
+        subtitulo: p.descricao,
+      }));
+  };
+
+  const handleToggleSelectSemid = (semid: string) => {
+    setSelectedSemids((prev) => {
+      const next = prev.includes(semid)
+        ? prev.filter((id) => id !== semid)
+        : [...prev, semid];
+      const nextLabels = getSelectedPacoteLabels(next);
+      setPreviewLabels(nextLabels);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllSemids = () => {
+    if (allPacotes.length === 0) return;
+    if (selectedSemids.length === allPacotes.length) {
+      setSelectedSemids([]);
+      setPreviewLabels([]);
+    } else {
+      const allIds = allPacotes.map((p) => p.semid);
+      setSelectedSemids(allIds);
+      setPreviewLabels(
+        allPacotes.map((p) => ({
+          tipo: 'PACOTE',
+          codigo: p.semid,
+          subtitulo: p.descricao,
+        }))
+      );
+    }
+  };
+
+  const handleDeleteSemid = async (semid: string) => {
+    setDeletingSemid(semid);
+    setErroForm(null);
+    setAvisoEtiqueta(null);
+    try {
+      await deletePacoteFirestore(semid);
+      setSelectedSemids((prev) => prev.filter((id) => id !== semid));
+      setPreviewLabels((prev) => prev.filter((l) => l.codigo !== semid));
+      setAvisoEtiqueta(`Pacote ${semid} apagado.`);
+    } catch (err: unknown) {
+      setErroForm(formatFirestoreUiError(err));
+    } finally {
+      setDeletingSemid(null);
+    }
+  };
+
+  const handleDeleteSelectedSemids = async () => {
+    if (selectedSemids.length === 0) return;
+    setDeletingBatch(true);
+    setErroForm(null);
+    setAvisoEtiqueta(null);
+    const toDelete = [...selectedSemids];
+    try {
+      for (const semid of toDelete) {
+        await deletePacoteFirestore(semid);
+      }
+      setSelectedSemids([]);
+      setPreviewLabels([]);
+      setAvisoEtiqueta(`${toDelete.length} pacote(s) SEMID apagado(s).`);
+    } catch (err: unknown) {
+      setErroForm(formatFirestoreUiError(err));
+    } finally {
+      setDeletingBatch(false);
     }
   };
 
@@ -816,29 +901,88 @@ export default function App() {
             {/* Lista de Produtos com SEMID exibida no modo Pacote SEMID */}
             {modoCadastro === 'PACOTE' && (
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Lista de Produtos SEMID ({allPacotes.length})
-                  </h3>
-                  <button
-                    type="button"
-                    disabled={loadingPacotes || allPacotes.length === 0}
-                    onClick={handleCopyPacotesSpreadsheet}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
-                  >
-                    {pacotesCopied ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    <span>{pacotesCopied ? 'Copiado!' : 'Copiar planilha'}</span>
-                  </button>
+                <div className="px-4 py-3 border-b border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={
+                          allPacotes.length > 0 &&
+                          selectedSemids.length === allPacotes.length
+                        }
+                        disabled={loadingPacotes || allPacotes.length === 0}
+                        onChange={handleToggleSelectAllSemids}
+                        title="Selecionar todos os SEMIDs"
+                        className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer"
+                      />
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Lista de Produtos SEMID ({allPacotes.length})
+                      </h3>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={loadingPacotes || allPacotes.length === 0}
+                      onClick={handleCopyPacotesSpreadsheet}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      {pacotesCopied ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{pacotesCopied ? 'Copiado!' : 'Copiar planilha'}</span>
+                    </button>
+                  </div>
+
+                  {selectedSemids.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <span className="text-xs font-semibold text-slate-700">
+                        {selectedSemids.length} selecionado(s) · 4 por página
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePrint(getSelectedPacoteLabels(selectedSemids))
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Imprimir ({selectedSemids.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportLabelsToPdf(
+                              getSelectedPacoteLabels(selectedSemids),
+                              labelConfig
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PDF (4/pág)</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingBatch}
+                          onClick={handleDeleteSelectedSemids}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 border border-red-200 text-xs font-semibold rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{deletingBatch ? 'Apagando...' : 'Apagar'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
                   {loadingPacotes ? (
                     Array.from({ length: 4 }).map((_, idx) => (
                       <div key={idx} className="px-4 py-3 flex items-center gap-3.5 animate-pulse">
+                        <div className="w-4 h-4 bg-slate-200 rounded shrink-0" />
                         <div className="w-14 h-14 bg-slate-200 rounded-lg shrink-0" />
                         <div className="flex-1 min-w-0 space-y-2">
                           <div className="flex items-center gap-2">
@@ -865,6 +1009,7 @@ export default function App() {
                         codigo: p.semid,
                         subtitulo: p.descricao,
                       };
+                      const isSelected = selectedSemids.includes(p.semid);
                       const isActivePreview = previewLabels.some(
                         (lbl) => lbl.tipo === 'PACOTE' && lbl.codigo === p.semid
                       );
@@ -875,10 +1020,22 @@ export default function App() {
                             setPreviewLabels([labelData]);
                             setAvisoEtiqueta(`Etiqueta ${p.semid} selecionada.`);
                           }}
-                          className={`px-4 py-3 flex items-center gap-3.5 cursor-pointer transition-colors ${
-                            isActivePreview ? 'bg-slate-50' : 'hover:bg-slate-50'
+                          className={`px-4 py-3 flex items-center gap-3 cursor-pointer transition-colors ${
+                            isSelected || isActivePreview ? 'bg-slate-50' : 'hover:bg-slate-50'
                           }`}
                         >
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex items-center shrink-0"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleToggleSelectSemid(p.semid)}
+                              className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer"
+                            />
+                          </div>
+
                           <div className="w-14 h-14 bg-white border border-slate-200 rounded-lg flex items-center justify-center shrink-0 p-1">
                             {pacoteQrMap[p.semid] ? (
                               <img
@@ -927,6 +1084,15 @@ export default function App() {
                               className="p-2 text-slate-700 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors"
                             >
                               <Download className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Apagar SEMID"
+                              disabled={deletingSemid === p.semid}
+                              onClick={() => handleDeleteSemid(p.semid)}
+                              className="p-2 text-red-600 hover:text-red-800 hover:bg-red-50 disabled:opacity-40 rounded-lg transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
                         </div>
