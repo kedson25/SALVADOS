@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import jsQR from 'jsqr';
 import {
+  AlertTriangle,
   Camera,
   CameraOff,
   Check,
@@ -60,16 +61,48 @@ interface BipadoItem {
 
 const BIPADOS_STORAGE_KEY = 'ssp21_bipados_v1';
 
-function extractSemidFromScan(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const embedded = trimmed.match(/SEMID[_\-\s]*SSP21[_\-\s]*(\d+)/i);
-  if (embedded) {
-    const val = Number.parseInt(embedded[1], 10);
-    return Number.isSafeInteger(val) && val >= 0 ? formatSemid(val) : null;
+function extractSemidsFromScan(raw: string): string[] {
+  const cleaned = raw.trim().toUpperCase();
+  if (!cleaned) return [];
+
+  // Extrai um ou mais códigos caso o leitor concatene leituras rápidas ou use teclado ABNT2/US com símbolos diferentes
+  const multiMatches = Array.from(
+    cleaned.matchAll(/SEMID[^A-Z0-9]*SSP21[^A-Z0-9]*(\d+)/gi)
+  );
+  if (multiMatches.length > 0) {
+    const codes: string[] = [];
+    for (const m of multiMatches) {
+      const val = Number.parseInt(m[1], 10);
+      if (Number.isSafeInteger(val) && val >= 0) {
+        const code = formatSemid(val);
+        if (!codes.includes(code)) codes.push(code);
+      }
+    }
+    if (codes.length > 0) return codes;
   }
-  const num = parseSemidNumber(trimmed);
-  return num !== null ? formatSemid(num) : null;
+
+  // Fallback para leitura apenas com SEMID + número ou apenas número
+  const singleNum = parseSemidNumber(cleaned);
+  if (singleNum !== null) {
+    return [formatSemid(singleNum)];
+  }
+
+  const trailingDigits = cleaned.match(/(\d{3,8})/);
+  if (trailingDigits) {
+    const val = Number.parseInt(trailingDigits[1], 10);
+    if (Number.isSafeInteger(val) && val >= 0) {
+      return [formatSemid(val)];
+    }
+  }
+
+  return [];
+}
+
+function detectSemidInProductName(raw: string): number | null {
+  const match = raw.trim().match(/^SEMID[^A-Z0-9]*SSP21[^A-Z0-9]*(\d{3,8})$/i);
+  if (!match) return null;
+  const num = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(num) && num >= 0 ? num : null;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -95,6 +128,49 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function computeSequenceGaps(items: Array<{ semid: string }>): {
+  min: number | null;
+  max: number | null;
+  missingNumbers: number[];
+  truncated: boolean;
+} {
+  const nums = Array.from(
+    new Set(
+      items
+        .map((item) => parseSemidNumber(item.semid))
+        .filter((n): n is number => n !== null && n >= 0)
+    )
+  ).sort((a, b) => a - b);
+
+  if (nums.length < 2) {
+    return {
+      min: nums[0] ?? null,
+      max: nums[0] ?? null,
+      missingNumbers: [],
+      truncated: false,
+    };
+  }
+
+  const min = nums[0];
+  const max = nums[nums.length - 1];
+  const present = new Set(nums);
+  const missingNumbers: number[] = [];
+  const MAX_GAPS = 200;
+  let truncated = false;
+
+  for (let n = min + 1; n < max; n++) {
+    if (!present.has(n)) {
+      if (missingNumbers.length >= MAX_GAPS) {
+        truncated = true;
+        break;
+      }
+      missingNumbers.push(n);
+    }
+  }
+
+  return { min, max, missingNumbers, truncated };
 }
 
 const CATEGORIAS_SUGERIDAS = [
@@ -158,14 +234,23 @@ export default function App() {
     modo_impressao: 'termica',
   });
 
-  // Modo principal: Registrar Pacote SEMID, Gerar Gaylord HU ou Bipar Pacotes
-  const [modoCadastro, setModoCadastro] = useState<'PACOTE' | 'GAYLORD' | 'BIPAR'>('PACOTE');
+  // Modo principal: Registrar Pacote SEMID, Gerar Gaylord HU, Bipar Pacotes ou Divergências
+  const [modoCadastro, setModoCadastro] = useState<'PACOTE' | 'GAYLORD' | 'BIPAR' | 'DIVERGENCIAS'>('PACOTE');
 
   // Campos de Registro de Pacote SEMID
   const [descricaoPacote, setDescricaoPacote] = useState('');
   const [categoria, setCategoria] = useState('');
   const [quantidadeItens, setQuantidadeItens] = useState(1);
   const [observacao, setObservacao] = useState('');
+  const [specificSemidTarget, setSpecificSemidTarget] = useState<number | null>(null);
+  const [reRegisterModal, setReRegisterModal] = useState<{
+    semidNumber: number;
+    semidCode: string;
+    existingDescricao: string | null;
+  } | null>(null);
+  const [reRegisterNovoNome, setReRegisterNovoNome] = useState('');
+  const [reRegisterSaving, setReRegisterSaving] = useState(false);
+  const reRegisterInputRef = useRef<HTMLInputElement>(null);
 
   // Pacotes SEMID e Gaylords cadastrados no Firestore + miniaturas de QR Code
   const [allPacotes, setAllPacotes] = useState<PacoteSemid[]>([]);
@@ -216,6 +301,9 @@ export default function App() {
   const travarBipRef = useRef(true);
   travarBipRef.current = travarBip;
   const [biparProcessing, setBiparProcessing] = useState(false);
+  const biparQueueRef = useRef<string[]>([]);
+  const biparRunningRef = useRef(false);
+  const allPacotesRef = useRef<PacoteSemid[]>([]);
   const [biparFeedback, setBiparFeedback] = useState<{
     kind: 'ok' | 'warn' | 'err';
     text: string;
@@ -230,10 +318,17 @@ export default function App() {
       return [];
     }
   });
+  const bipadosListRef = useRef<BipadoItem[]>(bipadosList);
+  bipadosListRef.current = bipadosList;
+  allPacotesRef.current = allPacotes;
   const [bipadosCopied, setBipadosCopied] = useState(false);
   const [copiedSingleSemid, setCopiedSingleSemid] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [gapTargetNumber, setGapTargetNumber] = useState<number | null>(null);
+  const [gapDescricaoInput, setGapDescricaoInput] = useState('');
+  const [gapCreating, setGapCreating] = useState(false);
+  const gapInputRef = useRef<HTMLInputElement>(null);
 
   // Listener da sequência atual no Firestore (sequences/control)
   useEffect(() => {
@@ -321,13 +416,21 @@ export default function App() {
     }
   }, [allPacotes, bipadosList]);
 
-  // Gera os QR Codes atuais dos pacotes SEMID nas abas PACOTE e BIPAR
+  // Gera os QR Codes atuais dos pacotes SEMID nas abas PACOTE, BIPAR e DIVERGENCIAS
   useEffect(() => {
     if (modoCadastro === 'GAYLORD') return;
     const codigos =
       modoCadastro === 'PACOTE'
         ? allPacotes.map((p) => p.semid)
-        : Array.from(new Set(bipadosList.map((b) => b.semid)));
+        : modoCadastro === 'DIVERGENCIAS'
+          ? Array.from(
+              new Set([
+                ...computeSequenceGaps(bipadosList).missingNumbers.map(formatSemid),
+                ...computeSequenceGaps(allPacotes).missingNumbers.map(formatSemid),
+                ...bipadosList.map((b) => b.semid),
+              ])
+            )
+          : Array.from(new Set(bipadosList.map((b) => b.semid)));
     if (codigos.length === 0) return;
 
     let active = true;
@@ -412,7 +515,10 @@ export default function App() {
         setPreviewLabels([
           {
             tipo: 'PACOTE',
-            codigo: nextSemid,
+            codigo:
+              specificSemidTarget !== null
+                ? formatSemid(specificSemidTarget)
+                : nextSemid,
             subtitulo: descricaoPacote.trim(),
           },
         ]);
@@ -453,86 +559,167 @@ export default function App() {
     }
   }, [modoCadastro, stopCamera]);
 
+  const processSingleSemidScan = useCallback(async (semid: string) => {
+    const targetNum = parseSemidNumber(semid);
+    let found =
+      allPacotesRef.current.find(
+        (p) =>
+          p.semid.toUpperCase() === semid.toUpperCase() ||
+          (targetNum !== null && parseSemidNumber(p.semid) === targetNum)
+      ) ?? null;
+
+    if (!found) {
+      found = await getPacoteBySemidFirestore(semid);
+    }
+
+    if (!found) {
+      // Se o pacote foi bipado na etiqueta física mas não constava salvo no banco,
+      // adiciona mesmo assim na lista de bipados para não perder nenhuma leitura
+      // e abre a opção rápida para informar/salvar a descrição dele
+      const canonical = targetNum !== null ? formatSemid(targetNum) : semid;
+      const alreadyInList = bipadosListRef.current.some((item) => item.semid === canonical);
+
+      if (!alreadyInList) {
+        const fallbackEntry: BipadoItem = {
+          semid: canonical,
+          descricao: 'SEM CADASTRO NO SISTEMA',
+          gaylord_codigo: null,
+          quantidade: 1,
+          status: 'AGUARDANDO',
+          bipado_em: new Date().toISOString(),
+        };
+        setBipadosList((prev) =>
+          prev.some((b) => b.semid === canonical) ? prev : [fallbackEntry, ...prev]
+        );
+      }
+
+      setPreviewLabels([
+        {
+          tipo: 'PACOTE',
+          codigo: canonical,
+          subtitulo: 'SEM CADASTRO NO SISTEMA',
+        },
+      ]);
+
+      if (targetNum !== null) {
+        setGapTargetNumber(targetNum);
+        setGapDescricaoInput('');
+      }
+
+      playScannerBeep('warning');
+      setBiparFeedback({
+        kind: 'warn',
+        text: `${canonical} bipado e incluído na lista (sem descrição salva no banco — preencha abaixo se desejar cadastrar).`,
+      });
+      return;
+    }
+
+    const canonicalSemid =
+      targetNum !== null ? formatSemid(targetNum) : found.semid.toUpperCase();
+
+    setPreviewLabels([
+      {
+        tipo: 'PACOTE',
+        codigo: canonicalSemid,
+        subtitulo: found.descricao,
+      },
+    ]);
+
+    const existingItem = bipadosListRef.current.find((item) => item.semid === canonicalSemid);
+    if (existingItem) {
+      // Se estava na lista como 'SEM CADASTRO NO SISTEMA' e agora achou, atualiza a descrição
+      if (existingItem.descricao === 'SEM CADASTRO NO SISTEMA' && found.descricao) {
+        setBipadosList((prev) =>
+          prev.map((item) =>
+            item.semid === canonicalSemid
+              ? {
+                  ...item,
+                  descricao: found.descricao,
+                  gaylord_codigo: found.gaylord_codigo,
+                  quantidade: found.quantidade,
+                  status: found.status,
+                }
+              : item
+          )
+        );
+        playScannerBeep('success');
+        setBiparFeedback({
+          kind: 'ok',
+          text: `${canonicalSemid} atualizado — ${found.descricao}`,
+        });
+      } else {
+        playScannerBeep('warning');
+        setBiparFeedback({
+          kind: 'warn',
+          text: `${canonicalSemid} já está na lista — ${found.descricao}`,
+        });
+      }
+    } else {
+      playScannerBeep('success');
+      const entry: BipadoItem = {
+        semid: canonicalSemid,
+        descricao: found.descricao,
+        gaylord_codigo: found.gaylord_codigo,
+        quantidade: found.quantidade,
+        status: found.status,
+        bipado_em: new Date().toISOString(),
+      };
+      setBipadosList((prev) =>
+        prev.some((b) => b.semid === canonicalSemid) ? prev : [entry, ...prev]
+      );
+      setBiparFeedback({
+        kind: 'ok',
+        text: `${canonicalSemid} — ${found.descricao}`,
+      });
+    }
+  }, []);
+
+  const drainBiparQueue = useCallback(async () => {
+    if (biparRunningRef.current) return;
+    biparRunningRef.current = true;
+    setBiparProcessing(true);
+
+    try {
+      while (biparQueueRef.current.length > 0) {
+        const nextSemid = biparQueueRef.current.shift();
+        if (!nextSemid) continue;
+        try {
+          await processSingleSemidScan(nextSemid);
+        } catch (err: unknown) {
+          playScannerBeep('error');
+          setBiparFeedback({
+            kind: 'err',
+            text: formatFirestoreUiError(err),
+          });
+        }
+      }
+    } finally {
+      biparRunningRef.current = false;
+      setBiparProcessing(false);
+      setTimeout(() => biparInputRef.current?.focus({ preventScroll: true }), 20);
+    }
+  }, [processSingleSemidScan]);
+
   const handleBiparValue = useCallback(
-    async (rawCode: string) => {
-      if (biparProcessing) return;
-      const semid = extractSemidFromScan(rawCode);
-      if (!semid) {
+    (rawCode: string) => {
+      const semids = extractSemidsFromScan(rawCode);
+      biparLatestRef.current = '';
+      setBiparInput('');
+
+      if (semids.length === 0) {
         playScannerBeep('error');
         setBiparFeedback({
           kind: 'err',
-          text: 'QR Code inválido. Bipe um pacote SEMID_SSP21_XXXX.',
+          text: `Código não reconhecido ("${rawCode.trim()}"). Bipe um QR SEMID_SSP21_XXXX.`,
         });
-        biparLatestRef.current = '';
-        setBiparInput('');
         biparInputRef.current?.focus({ preventScroll: true });
         return;
       }
 
-      setBiparProcessing(true);
-      setBiparFeedback(null);
-      try {
-        let found = allPacotes.find((p) => p.semid === semid) ?? null;
-        if (!found) {
-          found = await getPacoteBySemidFirestore(semid);
-        }
-
-        if (!found) {
-          playScannerBeep('error');
-          setBiparFeedback({
-            kind: 'err',
-            text: `${semid} não encontrado no sistema.`,
-          });
-          biparLatestRef.current = '';
-          setBiparInput('');
-          return;
-        }
-
-        setPreviewLabels([
-          {
-            tipo: 'PACOTE',
-            codigo: found.semid,
-            subtitulo: found.descricao,
-          },
-        ]);
-
-        const alreadyExists = bipadosList.some((item) => item.semid === found.semid);
-        if (alreadyExists) {
-          playScannerBeep('warning');
-          setBiparFeedback({
-            kind: 'warn',
-            text: `${found.semid} já está na lista — ${found.descricao}`,
-          });
-        } else {
-          playScannerBeep('success');
-          const entry: BipadoItem = {
-            semid: found.semid,
-            descricao: found.descricao,
-            gaylord_codigo: found.gaylord_codigo,
-            quantidade: found.quantidade,
-            status: found.status,
-            bipado_em: new Date().toISOString(),
-          };
-          setBipadosList((prev) => [entry, ...prev]);
-          setBiparFeedback({
-            kind: 'ok',
-            text: `${found.semid} — ${found.descricao}`,
-          });
-        }
-        biparLatestRef.current = '';
-        setBiparInput('');
-      } catch (err: unknown) {
-        playScannerBeep('error');
-        setBiparFeedback({
-          kind: 'err',
-          text: formatFirestoreUiError(err),
-        });
-      } finally {
-        setBiparProcessing(false);
-        setTimeout(() => biparInputRef.current?.focus({ preventScroll: true }), 20);
-      }
+      biparQueueRef.current.push(...semids);
+      void drainBiparQueue();
     },
-    [allPacotes, bipadosList, biparProcessing]
+    [drainBiparQueue]
   );
 
   const handleBiparSubmit = (e: FormEvent) => {
@@ -691,19 +878,108 @@ export default function App() {
     }
   };
 
-  const handleSwitchMode = (nextMode: 'PACOTE' | 'GAYLORD' | 'BIPAR') => {
+  const bipadosGapInfo = computeSequenceGaps(bipadosList);
+  const pacotesGapInfo = computeSequenceGaps(allPacotes);
+  const pacotesBySemidMap = new Map(allPacotes.map((p) => [p.semid, p]));
+
+  // Números de SEMID que foram bipados na etiqueta física mas ainda estão "SEM CADASTRO NO SISTEMA"
+  const uncatalogedBipadoNumbers = bipadosList
+    .filter(
+      (item) =>
+        item.descricao === 'SEM CADASTRO NO SISTEMA' || !pacotesBySemidMap.has(item.semid)
+    )
+    .map((item) => parseSemidNumber(item.semid))
+    .filter((n): n is number => n !== null && n >= 0);
+
+  // Todos os números de SEMID em divergência que ainda NÃO existem cadastrados no Firestore
+  const unregisteredMissingNumbers = Array.from(
+    new Set([
+      ...bipadosGapInfo.missingNumbers.filter((n) => !pacotesBySemidMap.has(formatSemid(n))),
+      ...uncatalogedBipadoNumbers.filter((n) => !pacotesBySemidMap.has(formatSemid(n))),
+      ...pacotesGapInfo.missingNumbers.filter((n) => !pacotesBySemidMap.has(formatSemid(n))),
+    ])
+  ).sort((a, b) => a - b);
+
+  // Números faltando na lista de bipados mas que JÁ existem salvos no Firestore
+  const unscannedExistingNumbers = bipadosGapInfo.missingNumbers.filter((n) =>
+    pacotesBySemidMap.has(formatSemid(n))
+  );
+
+  const totalDivergenciasCount =
+    unregisteredMissingNumbers.length + unscannedExistingNumbers.length;
+
+  // Por baixo dos panos, na aba Registrar Pacote, o sistema usa automaticamente os números
+  // divergentes faltantes um a um até zerar as divergências e voltar para a sequência normal
+  const effectivePacoteSemidNumber: number | null =
+    specificSemidTarget !== null
+      ? specificSemidTarget
+      : unregisteredMissingNumbers.length > 0
+        ? unregisteredMissingNumbers[0]
+        : null;
+
+  // Detecta automaticamente (sem precisar dar Enter) quando um código SEMID_SSP21_XXXX é bipado
+  // ou digitado no campo "Nome / Descrição do produto *" e pergunta se deseja registrar esse SEMID novamente
+  useEffect(() => {
+    const detectedNum = detectSemidInProductName(descricaoPacote);
+    if (detectedNum === null) return;
+
+    const timer = setTimeout(() => {
+      const code = formatSemid(detectedNum);
+      const existing = allPacotesRef.current.find((p) => p.semid === code) ?? null;
+      playScannerBeep('warning');
+      setDescricaoPacote('');
+      setPreviewLabels([]);
+      setReRegisterModal({
+        semidNumber: detectedNum,
+        semidCode: code,
+        existingDescricao: existing?.descricao ?? null,
+      });
+      setReRegisterNovoNome('');
+      setTimeout(() => reRegisterInputRef.current?.focus(), 40);
+    }, 160);
+
+    return () => clearTimeout(timer);
+  }, [descricaoPacote]);
+
+  // Mantém a etiqueta de pré-visualização sincronizada com o próximo SEMID (ou divergência) ao digitar
+  useEffect(() => {
+    if (
+      (modoCadastro === 'PACOTE' || modoCadastro === 'DIVERGENCIAS') &&
+      descricaoPacote.trim() &&
+      detectSemidInProductName(descricaoPacote) === null
+    ) {
+      const targetCode = formatSemid(
+        effectivePacoteSemidNumber !== null
+          ? effectivePacoteSemidNumber
+          : sequenceState.semid_atual + 1
+      );
+      setPreviewLabels([
+        {
+          tipo: 'PACOTE',
+          codigo: targetCode,
+          subtitulo: descricaoPacote.trim(),
+        },
+      ]);
+    }
+  }, [modoCadastro, effectivePacoteSemidNumber, sequenceState.semid_atual, descricaoPacote]);
+
+  const handleSwitchMode = (nextMode: 'PACOTE' | 'GAYLORD' | 'BIPAR' | 'DIVERGENCIAS') => {
     setModoCadastro(nextMode);
     setErroForm(null);
     setAvisoEtiqueta(null);
     if (nextMode === 'GAYLORD') {
       setPreviewLabels([]);
-    } else if (nextMode === 'PACOTE') {
+    } else if (nextMode === 'PACOTE' || nextMode === 'DIVERGENCIAS') {
       setPreviewLabels(
         descricaoPacote.trim()
           ? [
               {
                 tipo: 'PACOTE',
-                codigo: formatSemid(sequenceState.semid_atual + 1),
+                codigo: formatSemid(
+                  effectivePacoteSemidNumber !== null
+                    ? effectivePacoteSemidNumber
+                    : sequenceState.semid_atual + 1
+                ),
                 subtitulo: descricaoPacote.trim(),
               },
             ]
@@ -714,11 +990,59 @@ export default function App() {
     }
   };
 
+  const syncCreatedPacoteIntoBipados = (pacote: PacoteSemid) => {
+    setBipadosList((prev) => {
+      if (prev.some((b) => b.semid === pacote.semid)) {
+        return prev.map((b) =>
+          b.semid === pacote.semid
+            ? {
+                ...b,
+                descricao: pacote.descricao,
+                gaylord_codigo: pacote.gaylord_codigo,
+                quantidade: pacote.quantidade,
+                status: pacote.status,
+              }
+            : b
+        );
+      }
+      if (prev.length === 0) return prev;
+      return [
+        {
+          semid: pacote.semid,
+          descricao: pacote.descricao,
+          gaylord_codigo: pacote.gaylord_codigo,
+          quantidade: pacote.quantidade,
+          status: pacote.status,
+          bipado_em: new Date().toISOString(),
+        },
+        ...prev,
+      ];
+    });
+  };
+
   const handleRegistrarPacote = async (e: FormEvent) => {
     e.preventDefault();
     if (!descricaoPacote.trim()) {
       setErroForm('Informe o nome ou descrição do produto para registrar o pacote.');
       descInputRef.current?.focus();
+      return;
+    }
+
+    // Caso o leitor envie Enter imediatamente ao bipar SEMID_SSP21_XXXX no campo de nome
+    const detectedSemidNum = detectSemidInProductName(descricaoPacote);
+    if (detectedSemidNum !== null) {
+      const code = formatSemid(detectedSemidNum);
+      const existing = allPacotesRef.current.find((p) => p.semid === code) ?? null;
+      playScannerBeep('warning');
+      setDescricaoPacote('');
+      setPreviewLabels([]);
+      setReRegisterModal({
+        semidNumber: detectedSemidNum,
+        semidCode: code,
+        existingDescricao: existing?.descricao ?? null,
+      });
+      setReRegisterNovoNome('');
+      setTimeout(() => reRegisterInputRef.current?.focus(), 40);
       return;
     }
 
@@ -732,6 +1056,8 @@ export default function App() {
         quantidade: Math.max(1, Number(quantidadeItens) || 1),
         observacao: observacao.trim(),
         gaylord_id: null,
+        specificSemidNumber: effectivePacoteSemidNumber,
+        allowOverwrite: specificSemidTarget !== null,
       });
 
       const nextLabel: LabelData = {
@@ -744,16 +1070,200 @@ export default function App() {
       setPrintPopupLabels([nextLabel]);
       setAvisoEtiqueta(`Pacote ${pacote.semid} salvo no Firebase.`);
 
-      // Limpa apenas dados do produto, mantendo Gaylord para registros consecutivos
+      syncCreatedPacoteIntoBipados(pacote);
+
       setDescricaoPacote('');
       setCategoria('');
       setQuantidadeItens(1);
       setObservacao('');
+      setSpecificSemidTarget(null);
     } catch (err: unknown) {
       setErroForm(formatFirestoreUiError(err));
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleConfirmReRegisterSemid = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reRegisterModal) return;
+    const cleanNome =
+      reRegisterNovoNome.trim() || reRegisterModal.existingDescricao?.trim() || '';
+    if (!cleanNome) {
+      reRegisterInputRef.current?.focus();
+      return;
+    }
+
+    setReRegisterSaving(true);
+    setErroForm(null);
+    setAvisoEtiqueta(null);
+    try {
+      const pacote = await createPacoteFirestore({
+        descricao: cleanNome,
+        categoria: categoria.trim(),
+        quantidade: Math.max(1, Number(quantidadeItens) || 1),
+        observacao: observacao.trim(),
+        gaylord_id: null,
+        specificSemidNumber: reRegisterModal.semidNumber,
+        allowOverwrite: true,
+      });
+
+      const nextLabel: LabelData = {
+        tipo: 'PACOTE',
+        codigo: pacote.semid,
+        subtitulo: pacote.descricao,
+      };
+      setPreviewLabels([nextLabel]);
+      setPrintLabels([nextLabel]);
+      setPrintPopupLabels([nextLabel]);
+      setAvisoEtiqueta(`Pacote ${pacote.semid} registrado novamente na lista.`);
+
+      syncCreatedPacoteIntoBipados(pacote);
+
+      setReRegisterModal(null);
+      setReRegisterNovoNome('');
+      setSpecificSemidTarget(null);
+      playScannerBeep('success');
+    } catch (err: unknown) {
+      playScannerBeep('error');
+      setErroForm(formatFirestoreUiError(err));
+    } finally {
+      setReRegisterSaving(false);
+    }
+  };
+
+  const handleCreateMissingSemidInline = async (e: FormEvent) => {
+    e.preventDefault();
+    if (gapTargetNumber === null) return;
+    const cleanDesc = gapDescricaoInput.trim() || `PACOTE ${formatSemid(gapTargetNumber)}`;
+
+    setGapCreating(true);
+    setErroForm(null);
+    setAvisoEtiqueta(null);
+    const targetCode = formatSemid(gapTargetNumber);
+
+    try {
+      let pacote = allPacotes.find((p) => p.semid === targetCode) ?? null;
+      if (!pacote) {
+        pacote = await getPacoteBySemidFirestore(targetCode);
+      }
+      if (!pacote) {
+        pacote = await createPacoteFirestore({
+          descricao: cleanDesc,
+          categoria: '',
+          quantidade: 1,
+          observacao: 'Gerado para eliminar divergência de sequência',
+          gaylord_id: null,
+          specificSemidNumber: gapTargetNumber,
+        });
+      }
+
+      const nextLabel: LabelData = {
+        tipo: 'PACOTE',
+        codigo: pacote.semid,
+        subtitulo: pacote.descricao,
+      };
+      setPreviewLabels([nextLabel]);
+      setPrintLabels([nextLabel]);
+      setPrintPopupLabels([nextLabel]);
+
+      setBipadosList((prev) => {
+        if (prev.some((b) => b.semid === pacote!.semid)) {
+          return prev.map((b) =>
+            b.semid === pacote!.semid
+              ? {
+                  ...b,
+                  descricao: pacote!.descricao,
+                  gaylord_codigo: pacote!.gaylord_codigo,
+                  quantidade: pacote!.quantidade,
+                  status: pacote!.status,
+                }
+              : b
+          );
+        }
+        return [
+          {
+            semid: pacote!.semid,
+            descricao: pacote!.descricao,
+            gaylord_codigo: pacote!.gaylord_codigo,
+            quantidade: pacote!.quantidade,
+            status: pacote!.status,
+            bipado_em: new Date().toISOString(),
+          },
+          ...prev,
+        ];
+      });
+
+      playScannerBeep('success');
+      setBiparFeedback({
+        kind: 'ok',
+        text: `${pacote.semid} — ${pacote.descricao}`,
+      });
+      setAvisoEtiqueta(`Pacote ${pacote.semid} salvo no Firebase.`);
+      setGapTargetNumber(null);
+      setGapDescricaoInput('');
+    } catch (err: unknown) {
+      playScannerBeep('error');
+      setErroForm(formatFirestoreUiError(err));
+    } finally {
+      setGapCreating(false);
+    }
+  };
+
+  const handleAddExistingGapToBipados = (pacote: PacoteSemid) => {
+    setBipadosList((prev) => {
+      if (prev.some((b) => b.semid === pacote.semid)) return prev;
+      return [
+        {
+          semid: pacote.semid,
+          descricao: pacote.descricao,
+          gaylord_codigo: pacote.gaylord_codigo,
+          quantidade: pacote.quantidade,
+          status: pacote.status,
+          bipado_em: new Date().toISOString(),
+        },
+        ...prev,
+      ];
+    });
+    const nextLabel: LabelData = {
+      tipo: 'PACOTE',
+      codigo: pacote.semid,
+      subtitulo: pacote.descricao,
+    };
+    setPreviewLabels([nextLabel]);
+    playScannerBeep('success');
+    setBiparFeedback({
+      kind: 'ok',
+      text: `${pacote.semid} incluído na sequência — ${pacote.descricao}`,
+    });
+    setAvisoEtiqueta(`${pacote.semid} incluído na lista de bipados e divergência eliminada.`);
+  };
+
+  const handleSyncAllExistingGapsToBipados = () => {
+    if (unscannedExistingNumbers.length === 0) return;
+    const pacotesToAdd = unscannedExistingNumbers
+      .map((num) => pacotesBySemidMap.get(formatSemid(num)))
+      .filter((p): p is PacoteSemid => Boolean(p));
+    if (pacotesToAdd.length === 0) return;
+
+    setBipadosList((prev) => {
+      const existingIds = new Set(prev.map((b) => b.semid));
+      const newEntries: BipadoItem[] = pacotesToAdd
+        .filter((p) => !existingIds.has(p.semid))
+        .map((p) => ({
+          semid: p.semid,
+          descricao: p.descricao,
+          gaylord_codigo: p.gaylord_codigo,
+          quantidade: p.quantidade,
+          status: p.status,
+          bipado_em: new Date().toISOString(),
+        }));
+      return [...newEntries, ...prev];
+    });
+    playScannerBeep('success');
+    setAvisoEtiqueta(
+      `${pacotesToAdd.length} pacote(s) já salvo(s) incluído(s) na sequência de bipados.`
+    );
   };
 
   const handleGerarGaylord = async (e: FormEvent) => {
@@ -999,15 +1509,15 @@ export default function App() {
       {/* Conteúdo principal */}
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 print:hidden">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Coluna Esquerda: Registrar Pacote SEMID ou Gerar Gaylord + Lista de Gaylords quando em modo Gaylord */}
+          {/* Coluna Esquerda: Registrar Pacote SEMID, Gerar Gaylord, Bipar ou Divergências */}
           <div className="lg:col-span-6 space-y-5">
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
               <div className="flex items-center gap-2">
-                <div className="flex-1 flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="flex-1 flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
                   <button
                     type="button"
                     onClick={() => handleSwitchMode('PACOTE')}
-                    className={`flex-1 py-2 px-2.5 text-xs font-semibold rounded-md transition-colors ${
+                    className={`flex-1 py-2 px-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       modoCadastro === 'PACOTE'
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1018,7 +1528,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleSwitchMode('GAYLORD')}
-                    className={`flex-1 py-2 px-2.5 text-xs font-semibold rounded-md transition-colors ${
+                    className={`flex-1 py-2 px-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       modoCadastro === 'GAYLORD'
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1029,14 +1539,25 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleSwitchMode('BIPAR')}
-                    className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-semibold rounded-md transition-colors ${
+                    className={`flex-1 inline-flex items-center justify-center gap-1 py-2 px-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       modoCadastro === 'BIPAR'
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <ScanLine className="w-3.5 h-3.5" />
+                    <ScanLine className="w-3.5 h-3.5 shrink-0" />
                     <span>Bipar ({bipadosList.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('DIVERGENCIAS')}
+                    className={`flex-1 inline-flex items-center justify-center gap-1 py-2 px-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      modoCadastro === 'DIVERGENCIAS'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>Divergências ({totalDivergenciasCount})</span>
                   </button>
                 </div>
 
@@ -1186,7 +1707,7 @@ export default function App() {
                 </div>
               )}
 
-              {modoCadastro === 'PACOTE' ? (
+              {modoCadastro === 'PACOTE' || modoCadastro === 'DIVERGENCIAS' ? (
                 <form onSubmit={handleRegistrarPacote} className="space-y-3.5">
                   <h2 className="text-base font-bold text-slate-900">Registrar Pacote SEMID</h2>
 
@@ -1208,7 +1729,11 @@ export default function App() {
                           setPreviewLabels([
                             {
                               tipo: 'PACOTE',
-                              codigo: formatSemid(sequenceState.semid_atual + 1),
+                              codigo: formatSemid(
+                                effectivePacoteSemidNumber !== null
+                                  ? effectivePacoteSemidNumber
+                                  : sequenceState.semid_atual + 1
+                              ),
                               subtitulo: clean,
                             },
                           ]);
@@ -1277,7 +1802,9 @@ export default function App() {
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>{submitting ? 'Registrando...' : 'Registrar Pacote e Gerar SEMID'}</span>
+                    <span>
+                      {submitting ? 'Registrando...' : 'Registrar Pacote e Gerar SEMID'}
+                    </span>
                   </button>
                 </form>
               ) : modoCadastro === 'GAYLORD' ? (
@@ -1824,41 +2351,188 @@ export default function App() {
             {/* Lista de Pacotes Bipados exibida no modo Bipar Pacotes */}
             {modoCadastro === 'BIPAR' && (
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Pacotes Bipados ({bipadosList.length})
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={bipadosList.length === 0}
-                      onClick={handleCopyBipadosSpreadsheet}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors"
-                    >
-                      {bipadosCopied ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      <span>{bipadosCopied ? 'Copiado!' : 'Copiar planilha'}</span>
-                    </button>
-                    {bipadosList.length > 0 && (
+                <div className="px-4 py-3 border-b border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Pacotes Bipados ({bipadosList.length})
+                      </h3>
+                      {bipadosList.length >= 2 &&
+                        (bipadosGapInfo.missingNumbers.length === 0 ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>
+                              Sequência perfeita ({bipadosGapInfo.min}–{bipadosGapInfo.max})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-900">
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>
+                              {bipadosGapInfo.missingNumbers.length} faltando ({bipadosGapInfo.min}–
+                              {bipadosGapInfo.max})
+                            </span>
+                          </span>
+                        ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setBipadosList([]);
-                          setPreviewLabels([]);
-                          setBiparFeedback(null);
-                          setAvisoEtiqueta('Lista de pacotes bipados limpa.');
-                          setTimeout(() => biparInputRef.current?.focus(), 20);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                        disabled={bipadosList.length === 0}
+                        onClick={handleCopyBipadosSpreadsheet}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Limpar</span>
+                        {bipadosCopied ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{bipadosCopied ? 'Copiado!' : 'Copiar planilha'}</span>
                       </button>
-                    )}
+                      {bipadosList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBipadosList([]);
+                            setPreviewLabels([]);
+                            setBiparFeedback(null);
+                            setGapTargetNumber(null);
+                            setGapDescricaoInput('');
+                            setAvisoEtiqueta('Lista de pacotes bipados limpa.');
+                            setTimeout(() => biparInputRef.current?.focus(), 20);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Limpar</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {bipadosGapInfo.missingNumbers.length > 0 && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            Divergência na sequência: {bipadosGapInfo.missingNumbers.length}{' '}
+                            número(s) faltando entre {formatSemid(bipadosGapInfo.min!)} e{' '}
+                            {formatSemid(bipadosGapInfo.max!)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 max-h-32 overflow-y-auto">
+                        {bipadosGapInfo.missingNumbers.map((num) => {
+                          const code = formatSemid(num);
+                          const existingInDb = pacotesBySemidMap.get(code);
+                          const isSelectedGap = gapTargetNumber === num;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => {
+                                if (existingInDb) {
+                                  handleAddExistingGapToBipados(existingInDb);
+                                } else {
+                                  setGapTargetNumber(num);
+                                  setGapDescricaoInput('');
+                                  setTimeout(() => gapInputRef.current?.focus(), 30);
+                                }
+                              }}
+                              title={
+                                existingInDb
+                                  ? `Já cadastrado (${existingInDb.descricao}) — clique para incluir na lista`
+                                  : `Não cadastrado — clique para gerar ${code}`
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border transition-colors ${
+                                isSelectedGap
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : existingInDb
+                                    ? 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                                    : 'bg-white text-amber-950 border-amber-300 hover:bg-amber-100'
+                              }`}
+                            >
+                              <Plus className="w-3 h-3 shrink-0" />
+                              <span>{code}</span>
+                              <span
+                                className={`text-[10px] font-sans font-bold px-1.5 py-0.2 rounded ${
+                                  isSelectedGap
+                                    ? 'bg-slate-700 text-white'
+                                    : existingInDb
+                                      ? 'bg-emerald-200/70 text-emerald-950'
+                                      : 'bg-amber-200/80 text-amber-950'
+                                }`}
+                              >
+                                {existingInDb ? 'Incluir salvo' : 'Gerar SEMID'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {gapTargetNumber !== null && (
+                    <form
+                      onSubmit={handleCreateMissingSemidInline}
+                      className="p-2.5 bg-amber-50/70 border border-amber-300 rounded-lg space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 font-mono">
+                          Cadastrar descrição para {formatSemid(gapTargetNumber)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGapTargetNumber(null);
+                            setGapDescricaoInput('');
+                            setTimeout(() => biparInputRef.current?.focus(), 20);
+                          }}
+                          className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          ref={gapInputRef}
+                          type="text"
+                          required
+                          maxLength={300}
+                          value={gapDescricaoInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setGapDescricaoInput(val);
+                            if (val.trim()) {
+                              setPreviewLabels([
+                                {
+                                  tipo: 'PACOTE',
+                                  codigo: formatSemid(gapTargetNumber),
+                                  subtitulo: val.trim(),
+                                },
+                              ]);
+                            }
+                          }}
+                          placeholder={`Descrição do produto para ${formatSemid(gapTargetNumber)}...`}
+                          className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                        />
+                        <button
+                          type="submit"
+                          disabled={gapCreating || !gapDescricaoInput.trim()}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>
+                            {gapCreating
+                              ? 'Salvando...'
+                              : `Salvar ${formatSemid(gapTargetNumber)}`}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
 
                 <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
@@ -1960,6 +2634,172 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* Lista de Divergências exibida na aba Divergências (mesmo layout limpo da Lista de Produtos SEMID) */}
+            {modoCadastro === 'DIVERGENCIAS' && (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Lista de Divergências ({totalDivergenciasCount})
+                    </h3>
+                    {unscannedExistingNumbers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleSyncAllExistingGapsToBipados}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                      >
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Incluir salvos ({unscannedExistingNumbers.length})</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
+                  {totalDivergenciasCount === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      Nenhuma divergência registrada ainda.
+                    </div>
+                  ) : (
+                    <>
+                      {unregisteredMissingNumbers.map((num) => {
+                        const code = formatSemid(num);
+                        const isUncatalogedScan = uncatalogedBipadoNumbers.includes(num);
+                        const isSelectedTarget = effectivePacoteSemidNumber === num;
+                        const labelData: LabelData = {
+                          tipo: 'PACOTE',
+                          codigo: code,
+                          subtitulo: descricaoPacote.trim() || 'PENDENTE DE CADASTRO',
+                        };
+                        return (
+                          <div
+                            key={`unreg-${num}`}
+                            onClick={() => {
+                              setSpecificSemidTarget(num);
+                              setPreviewLabels([labelData]);
+                              setTimeout(() => descInputRef.current?.focus(), 20);
+                            }}
+                            className={`px-4 py-3 flex items-center gap-3 cursor-pointer transition-colors ${
+                              isSelectedTarget ? 'bg-slate-50' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="w-14 h-14 bg-white border border-slate-200 rounded-lg flex items-center justify-center shrink-0 p-1">
+                              {pacoteQrMap[code] ? (
+                                <img
+                                  src={pacoteQrMap[code]}
+                                  alt={`QR ${code}`}
+                                  className="w-full h-full object-contain"
+                                />
+                              ) : (
+                                <div className="w-full h-full bg-slate-200 rounded animate-pulse" />
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-sm font-bold text-slate-900">
+                                  {code}
+                                </span>
+                                <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                  {isUncatalogedScan ? 'Bipado sem cadastro' : 'Faltando na sequência'}
+                                </span>
+                              </div>
+                              <p className="text-xs font-medium text-slate-600 truncate mt-0.5">
+                                {isSelectedTarget
+                                  ? 'Pronto para gerar no formulário acima'
+                                  : 'Clique para selecionar e registrar acima'}
+                              </p>
+                            </div>
+
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                title="Imprimir etiqueta"
+                                onClick={() => handlePrint([labelData])}
+                                className="p-2 text-slate-700 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors"
+                              >
+                                <Printer className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Baixar PDF"
+                                onClick={() => exportLabelsToPdf([labelData], labelConfig)}
+                                className="p-2 text-slate-700 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors"
+                              >
+                                <Download className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {unscannedExistingNumbers.map((num) => {
+                        const code = formatSemid(num);
+                        const existing = pacotesBySemidMap.get(code);
+                        if (!existing) return null;
+                        const labelData: LabelData = {
+                          tipo: 'PACOTE',
+                          codigo: existing.semid,
+                          subtitulo: existing.descricao,
+                        };
+                        return (
+                          <div
+                            key={`unscanned-${num}`}
+                            onClick={() => setPreviewLabels([labelData])}
+                            className="px-4 py-3 flex items-center gap-3 cursor-pointer hover:bg-slate-50 transition-colors"
+                          >
+                            <div className="w-14 h-14 bg-white border border-slate-200 rounded-lg flex items-center justify-center shrink-0 p-1">
+                              {pacoteQrMap[code] ? (
+                                <img
+                                  src={pacoteQrMap[code]}
+                                  alt={`QR ${code}`}
+                                  className="w-full h-full object-contain"
+                                />
+                              ) : (
+                                <div className="w-full h-full bg-slate-200 rounded animate-pulse" />
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-sm font-bold text-slate-900">
+                                  {code}
+                                </span>
+                                <PacoteStatusBadge status={existing.status} />
+                              </div>
+                              <p className="text-xs font-medium text-slate-800 truncate mt-0.5">
+                                {existing.descricao}
+                              </p>
+                              <p className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5 truncate">
+                                Salvo no sistema · Faltando incluir nos bipados
+                              </p>
+                            </div>
+
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleAddExistingGapToBipados(existing)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Incluir</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Coluna Direita: Etiqueta Pronta + Resumo do Pacote */}
@@ -2027,6 +2867,83 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      {/* Modal automático quando um código SEMID_SSP21_XXXX é bipado/digitado no campo Nome do Produto */}
+      {reRegisterModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 print:hidden"
+          onClick={() => {
+            if (reRegisterSaving) return;
+            setReRegisterModal(null);
+            setReRegisterNovoNome('');
+            setTimeout(() => descInputRef.current?.focus(), 30);
+          }}
+        >
+          <form
+            onSubmit={handleConfirmReRegisterSemid}
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900 font-mono">
+                Registrar {reRegisterModal.semidCode} novamente?
+              </h3>
+              <button
+                type="button"
+                disabled={reRegisterSaving}
+                onClick={() => {
+                  setReRegisterModal(null);
+                  setReRegisterNovoNome('');
+                  setTimeout(() => descInputRef.current?.focus(), 30);
+                }}
+                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              ref={reRegisterInputRef}
+              type="text"
+              required={!reRegisterModal.existingDescricao}
+              maxLength={300}
+              value={reRegisterNovoNome}
+              onChange={(e) => setReRegisterNovoNome(e.target.value)}
+              placeholder={
+                reRegisterModal.existingDescricao || 'Nome / Descrição do produto...'
+              }
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={
+                  reRegisterSaving ||
+                  (!reRegisterNovoNome.trim() && !reRegisterModal.existingDescricao)
+                }
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg transition-colors"
+              >
+                <Check className="w-4 h-4" />
+                <span>{reRegisterSaving ? 'Registrando...' : 'Sim, registrar'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={reRegisterSaving}
+                onClick={() => {
+                  setReRegisterModal(null);
+                  setReRegisterNovoNome('');
+                  setTimeout(() => descInputRef.current?.focus(), 30);
+                }}
+                className="py-2.5 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-lg transition-colors"
+              >
+                Não
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Popup automático para imprimir após registrar pacote */}
       {printPopupLabels && printPopupLabels.length > 0 && (

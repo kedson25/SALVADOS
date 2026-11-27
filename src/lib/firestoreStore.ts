@@ -236,31 +236,55 @@ export function subscribePacotes(
   );
 }
 
+function docDataToPacote(id: string, d: Record<string, unknown>): PacoteSemid {
+  return {
+    id: String(d.id ?? id),
+    semid: String(d.semid ?? id),
+    descricao: String(d.descricao ?? ''),
+    categoria: String(d.categoria ?? ''),
+    quantidade: Number(d.quantidade ?? 1),
+    observacao: String(d.observacao ?? ''),
+    foto_url: d.foto_url ? String(d.foto_url) : null,
+    gaylord_id: d.gaylord_id ? String(d.gaylord_id) : null,
+    gaylord_codigo: d.gaylord_codigo ? String(d.gaylord_codigo) : null,
+    status: d.status === 'ARMAZENADO' ? 'ARMAZENADO' : 'AGUARDANDO',
+    criado_por: String(d.criado_por ?? DEFAULT_OPERATOR_ID),
+    criado_por_nome: String(d.criado_por_nome ?? DEFAULT_OPERATOR_NAME),
+    criado_em: String(d.criado_em ?? new Date().toISOString()),
+    atualizado_em: String(d.atualizado_em ?? new Date().toISOString()),
+    isDemo: Boolean(d.isDemo),
+  };
+}
+
 export async function getPacoteBySemidFirestore(semid: string): Promise<PacoteSemid | null> {
   const cleanId = semid.trim().toUpperCase();
   if (!cleanId) return null;
 
+  const num = parseSemidNumber(cleanId);
+  const candidateIds = new Set<string>([cleanId]);
+  if (num !== null) {
+    candidateIds.add(formatSemid(num));
+    candidateIds.add(`SEMID_SSP21_${String(num).padStart(4, '0')}`);
+    candidateIds.add(String(num));
+  }
+
   try {
-    const snap = await getDoc(doc(db, 'pacotes', cleanId));
-    if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      id: String(d.id ?? snap.id),
-      semid: String(d.semid ?? snap.id),
-      descricao: String(d.descricao ?? ''),
-      categoria: String(d.categoria ?? ''),
-      quantidade: Number(d.quantidade ?? 1),
-      observacao: String(d.observacao ?? ''),
-      foto_url: d.foto_url ? String(d.foto_url) : null,
-      gaylord_id: d.gaylord_id ? String(d.gaylord_id) : null,
-      gaylord_codigo: d.gaylord_codigo ? String(d.gaylord_codigo) : null,
-      status: d.status === 'ARMAZENADO' ? 'ARMAZENADO' : 'AGUARDANDO',
-      criado_por: String(d.criado_por ?? DEFAULT_OPERATOR_ID),
-      criado_por_nome: String(d.criado_por_nome ?? DEFAULT_OPERATOR_NAME),
-      criado_em: String(d.criado_em ?? new Date().toISOString()),
-      atualizado_em: String(d.atualizado_em ?? new Date().toISOString()),
-      isDemo: Boolean(d.isDemo),
-    };
+    for (const candidate of candidateIds) {
+      const snap = await getDoc(doc(db, 'pacotes', candidate));
+      if (snap.exists()) {
+        return docDataToPacote(snap.id, snap.data() as Record<string, unknown>);
+      }
+    }
+
+    const qSnap = await getDocs(
+      query(collection(db, 'pacotes'), where('semid', 'in', Array.from(candidateIds).slice(0, 10)))
+    );
+    if (!qSnap.empty) {
+      const first = qSnap.docs[0];
+      return docDataToPacote(first.id, first.data() as Record<string, unknown>);
+    }
+
+    return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `pacotes/${cleanId}`);
   }
@@ -273,6 +297,8 @@ export async function createPacoteFirestore(input: {
   observacao?: string;
   foto_url?: string | null;
   gaylord_id?: string | null;
+  specificSemidNumber?: number | null;
+  allowOverwrite?: boolean;
 }): Promise<PacoteSemid> {
   const cleanDescricao = input.descricao.trim().slice(0, 300);
   if (!cleanDescricao) {
@@ -285,6 +311,12 @@ export async function createPacoteFirestore(input: {
   const cleanFoto =
     input.foto_url && input.foto_url.length <= 300000 ? input.foto_url : null;
   const targetGaylordId = input.gaylord_id?.trim() || null;
+  const forcedNum =
+    typeof input.specificSemidNumber === 'number' &&
+    Number.isSafeInteger(input.specificSemidNumber) &&
+    input.specificSemidNumber >= 0
+      ? input.specificSemidNumber
+      : null;
 
   try {
     const createdPacote = await runTransaction(db, async (tx) => {
@@ -319,8 +351,17 @@ export async function createPacoteFirestore(input: {
         nextTotalItens = Number(gData.total_itens ?? 0) + cleanQtd;
       }
 
-      const nextSemidNum = semidAtual + 1;
-      const semid = formatSemid(nextSemidNum);
+      const targetSemidNum = forcedNum !== null ? forcedNum : semidAtual + 1;
+      const semid = formatSemid(targetSemidNum);
+      const pacoteRef = doc(db, 'pacotes', semid);
+
+      if (forcedNum !== null && !input.allowOverwrite) {
+        const existingSnap = await tx.get(pacoteRef);
+        if (existingSnap.exists()) {
+          throw new Error('SEMID_ALREADY_EXISTS');
+        }
+      }
+
       const now = new Date().toISOString();
 
       const pacoteDoc: PacoteSemid = {
@@ -341,13 +382,14 @@ export async function createPacoteFirestore(input: {
         isDemo: false,
       };
 
-      tx.set(seqRef, {
-        semid_atual: nextSemidNum,
-        gaylord_atual: gaylordAtual,
-        atualizado_em: now,
-      });
-
-      const pacoteRef = doc(db, 'pacotes', semid);
+      const nextControlSemid = Math.max(semidAtual, targetSemidNum);
+      if (!seqSnap.exists() || nextControlSemid !== semidAtual) {
+        tx.set(seqRef, {
+          semid_atual: nextControlSemid,
+          gaylord_atual: gaylordAtual,
+          atualizado_em: now,
+        });
+      }
       tx.set(pacoteRef, {
         id: pacoteDoc.id,
         semid: pacoteDoc.semid,
@@ -395,6 +437,9 @@ export async function createPacoteFirestore(input: {
       }
       if (error.message === 'GAYLORD_NOT_OPEN') {
         throw new Error('O Gaylord selecionado está fechado ou arquivado.');
+      }
+      if (error.message === 'SEMID_ALREADY_EXISTS') {
+        throw new Error('Este código SEMID já está cadastrado no sistema.');
       }
     }
     handleFirestoreError(error, OperationType.WRITE, SEQUENCE_DOC_PATH);
