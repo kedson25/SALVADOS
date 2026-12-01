@@ -26,6 +26,7 @@ import {
   PacoteStatusBadge,
 } from './components/StatusText.tsx';
 import {
+  clearBipadosSharedFirestore,
   createGaylordsFirestore,
   createPacoteFirestore,
   deleteGaylordFirestore,
@@ -36,10 +37,13 @@ import {
   getPacoteBySemidFirestore,
   parseGaylordNumber,
   parseSemidNumber,
+  saveBipadosSharedFirestore,
+  subscribeBipadosShared,
   subscribeGaylords,
   subscribePacotes,
   subscribeSequenceControl,
   updateSequenceControlFirestore,
+  type BipadoItem,
   type SequenceControlState,
 } from './lib/firestoreStore.ts';
 import {
@@ -49,15 +53,6 @@ import {
   type LabelData,
 } from './lib/qrAndPdf.ts';
 import type { ConfiguracaoEtiqueta, GaylordComContagem, PacoteSemid } from './types/ssp21.ts';
-
-interface BipadoItem {
-  semid: string;
-  descricao: string;
-  gaylord_codigo: string | null;
-  quantidade: number;
-  status: PacoteSemid['status'];
-  bipado_em: string;
-}
 
 const BIPADOS_STORAGE_KEY = 'ssp21_bipados_v1';
 
@@ -213,8 +208,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['total_pacotes', 'total_itens']);
     }
     match /historico/{historicoId} {
-      allow read: if true;
-      allow create: if historicoId.size() <= 128;
+      allow read, create, update, delete: if historicoId.size() <= 128;
     }
   }
 }`;
@@ -377,7 +371,37 @@ export default function App() {
     return () => unsubscribe();
   }, [retryTick]);
 
-  // Persiste lista de pacotes bipados no navegador para usar e copiar depois
+  const seededSharedBipadosRef = useRef(false);
+
+  const applyAndSaveBipados = useCallback(
+    (updater: (prev: BipadoItem[]) => BipadoItem[]) => {
+      const next = updater(bipadosListRef.current);
+      if (next === bipadosListRef.current) return;
+      bipadosListRef.current = next;
+      setBipadosList(next);
+      void saveBipadosSharedFirestore(next);
+    },
+    []
+  );
+
+  // Listener em tempo real da lista compartilhada de pacotes bipados (visível para todos até alguém limpar)
+  useEffect(() => {
+    const unsubscribe = subscribeBipadosShared((remoteItems, hasRemoteState) => {
+      if (!hasRemoteState) {
+        if (!seededSharedBipadosRef.current && bipadosListRef.current.length > 0) {
+          seededSharedBipadosRef.current = true;
+          void saveBipadosSharedFirestore(bipadosListRef.current);
+        }
+        return;
+      }
+      seededSharedBipadosRef.current = true;
+      bipadosListRef.current = remoteItems;
+      setBipadosList(remoteItems);
+    });
+    return () => unsubscribe();
+  }, [retryTick]);
+
+  // Persiste lista de pacotes bipados no navegador como cache local
   useEffect(() => {
     try {
       localStorage.setItem(BIPADOS_STORAGE_KEY, JSON.stringify(bipadosList));
@@ -588,7 +612,7 @@ export default function App() {
           status: 'AGUARDANDO',
           bipado_em: new Date().toISOString(),
         };
-        setBipadosList((prev) =>
+        applyAndSaveBipados((prev) =>
           prev.some((b) => b.semid === canonical) ? prev : [fallbackEntry, ...prev]
         );
       }
@@ -629,7 +653,7 @@ export default function App() {
     if (existingItem) {
       // Se estava na lista como 'SEM CADASTRO NO SISTEMA' e agora achou, atualiza a descrição
       if (existingItem.descricao === 'SEM CADASTRO NO SISTEMA' && found.descricao) {
-        setBipadosList((prev) =>
+        applyAndSaveBipados((prev) =>
           prev.map((item) =>
             item.semid === canonicalSemid
               ? {
@@ -664,7 +688,7 @@ export default function App() {
         status: found.status,
         bipado_em: new Date().toISOString(),
       };
-      setBipadosList((prev) =>
+      applyAndSaveBipados((prev) =>
         prev.some((b) => b.semid === canonicalSemid) ? prev : [entry, ...prev]
       );
       setBiparFeedback({
@@ -672,7 +696,7 @@ export default function App() {
         text: `${canonicalSemid} — ${found.descricao}`,
       });
     }
-  }, []);
+  }, [applyAndSaveBipados]);
 
   const drainBiparQueue = useCallback(async () => {
     if (biparRunningRef.current) return;
@@ -991,7 +1015,7 @@ export default function App() {
   };
 
   const syncCreatedPacoteIntoBipados = (pacote: PacoteSemid) => {
-    setBipadosList((prev) => {
+    applyAndSaveBipados((prev) => {
       if (prev.some((b) => b.semid === pacote.semid)) {
         return prev.map((b) =>
           b.semid === pacote.semid
@@ -1167,7 +1191,7 @@ export default function App() {
       setPrintLabels([nextLabel]);
       setPrintPopupLabels([nextLabel]);
 
-      setBipadosList((prev) => {
+      applyAndSaveBipados((prev) => {
         if (prev.some((b) => b.semid === pacote!.semid)) {
           return prev.map((b) =>
             b.semid === pacote!.semid
@@ -1211,7 +1235,7 @@ export default function App() {
   };
 
   const handleAddExistingGapToBipados = (pacote: PacoteSemid) => {
-    setBipadosList((prev) => {
+    applyAndSaveBipados((prev) => {
       if (prev.some((b) => b.semid === pacote.semid)) return prev;
       return [
         {
@@ -1246,7 +1270,7 @@ export default function App() {
       .filter((p): p is PacoteSemid => Boolean(p));
     if (pacotesToAdd.length === 0) return;
 
-    setBipadosList((prev) => {
+    applyAndSaveBipados((prev) => {
       const existingIds = new Set(prev.map((b) => b.semid));
       const newEntries: BipadoItem[] = pacotesToAdd
         .filter((p) => !existingIds.has(p.semid))
@@ -2393,7 +2417,9 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            bipadosListRef.current = [];
                             setBipadosList([]);
+                            void clearBipadosSharedFirestore();
                             setPreviewLabels([]);
                             setBiparFeedback(null);
                             setGapTargetNumber(null);
@@ -2617,7 +2643,9 @@ export default function App() {
                               type="button"
                               title="Remover da lista"
                               onClick={() => {
-                                setBipadosList((prev) => prev.filter((b) => b.semid !== item.semid));
+                                applyAndSaveBipados((prev) =>
+                                  prev.filter((b) => b.semid !== item.semid)
+                                );
                                 setPreviewLabels((prev) =>
                                   prev.filter((lbl) => lbl.codigo !== item.semid)
                                 );
@@ -2643,16 +2671,32 @@ export default function App() {
                     <h3 className="text-sm font-bold text-slate-900">
                       Lista de Divergências ({totalDivergenciasCount})
                     </h3>
-                    {unscannedExistingNumbers.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {unscannedExistingNumbers.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleSyncAllExistingGapsToBipados}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                        >
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Incluir salvos ({unscannedExistingNumbers.length})</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={handleSyncAllExistingGapsToBipados}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
+                        disabled={bipadosList.length === 0}
+                        onClick={handleCopyBipadosSpreadsheet}
+                        title="Copiar pacotes bipados em ordem de SEMID"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors"
                       >
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Incluir salvos ({unscannedExistingNumbers.length})</span>
+                        {bipadosCopied ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{bipadosCopied ? 'Copiado!' : 'Copiar planilha'}</span>
                       </button>
-                    )}
+                    </div>
                   </div>
                 </div>
 

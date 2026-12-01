@@ -8,6 +8,7 @@ import {
   orderBy,
   query,
   runTransaction,
+  setDoc,
   where,
   writeBatch,
   type Unsubscribe,
@@ -19,8 +20,91 @@ const DEFAULT_OPERATOR_ID = 'operador-ssp21';
 const DEFAULT_OPERATOR_NAME = 'Operador SSP21';
 
 const SEQUENCE_DOC_PATH = 'sequences/control';
+const BIPADOS_SHARED_DOC_PATH = 'historico/bipados_ativo';
 const DEFAULT_SEMID_BASE = 5135;
 const DEFAULT_GAYLORD_BASE = 324;
+
+export interface BipadoItem {
+  semid: string;
+  descricao: string;
+  gaylord_codigo: string | null;
+  quantidade: number;
+  status: PacoteSemid['status'];
+  bipado_em: string;
+}
+
+function parseRawBipadoItems(rawItems: unknown): BipadoItem[] {
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems
+    .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+    .map((it) => ({
+      semid: String(it.semid ?? ''),
+      descricao: String(it.descricao ?? ''),
+      gaylord_codigo: it.gaylord_codigo ? String(it.gaylord_codigo) : null,
+      quantidade: Math.max(1, Number(it.quantidade) || 1),
+      status: (it.status === 'ARMAZENADO' ? 'ARMAZENADO' : 'AGUARDANDO') as PacoteSemid['status'],
+      bipado_em: String(it.bipado_em ?? new Date().toISOString()),
+    }))
+    .filter((it) => Boolean(it.semid));
+}
+
+export function subscribeBipadosShared(
+  onData: (items: BipadoItem[], hasRemoteState: boolean) => void
+): Unsubscribe {
+  const q = query(collection(db, 'historico'), where('entidade', '==', 'BIPADOS_STATE'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      if (snapshot.empty) {
+        onData([], false);
+        return;
+      }
+      let latestTs = '';
+      let latestItems: BipadoItem[] = [];
+      snapshot.docs.forEach((docSnap) => {
+        const d = docSnap.data();
+        const ts = String(d.atualizado_em ?? d.criado_em ?? '');
+        if (ts >= latestTs) {
+          latestTs = ts;
+          latestItems = parseRawBipadoItems(d.items);
+        }
+      });
+      onData(latestItems, true);
+    },
+    () => {
+      // fallback to local state if rules restrict read
+    }
+  );
+}
+
+export async function saveBipadosSharedFirestore(items: BipadoItem[]): Promise<void> {
+  const now = new Date().toISOString();
+  const payload = {
+    id: 'bipados_ativo',
+    entidade: 'BIPADOS_STATE',
+    acao: 'ATUALIZACAO_LISTA_BIPADOS',
+    items,
+    criado_em: now,
+    atualizado_em: now,
+  };
+  try {
+    await setDoc(doc(db, BIPADOS_SHARED_DOC_PATH), payload);
+  } catch {
+    try {
+      const fallbackId = `bipados_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      await setDoc(doc(db, 'historico', fallbackId), {
+        ...payload,
+        id: fallbackId,
+      });
+    } catch {
+      // ignore if offline or rules restrict
+    }
+  }
+}
+
+export async function clearBipadosSharedFirestore(): Promise<void> {
+  await saveBipadosSharedFirestore([]);
+}
 
 export function formatSemid(num: number): string {
   return `SEMID_SSP21_${num}`;
